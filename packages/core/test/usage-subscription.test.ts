@@ -64,7 +64,6 @@ const ask = <A>(
                 key: unused,
                 external: unused,
                 activate: unused,
-                update: unused,
                 remove: unused,
                 status: unused,
               },

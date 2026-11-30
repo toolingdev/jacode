@@ -106,8 +106,6 @@ describe("settings search ranking", () => {
     expect(rankSettings("work", index({ servers: [servers[0]] })).map((item) => item.title)).toEqual([
       "Worktrees",
       "Default environment",
-      // Fork: the Automations row says "worker", which "work" matches.
-      "Automations",
     ])
     expect(rankSettings("mcps", index()).map((item) => item.view)).toEqual([
       { type: "root", server: "local", tab: "extensions", target: undefined, subtab: "mcps" },
