@@ -3,6 +3,48 @@
 Each release lists what JaCode added and what it brought in from upstream OpenCode. Builds are on the
 [Releases page](https://github.com/toolingdev/jacode/releases).
 
+## 2026.11.30
+
+The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
+Open, or run `xattr -dr com.apple.quarantine /Applications/JaCode.app` in Terminal. An installed JaCode offers this
+build as an update.
+
+### Downloads
+
+- `JaCode-2026.11.30-mac-arm64.zip`: the desktop app for Apple silicon Macs. Unzip and move JaCode to Applications.
+- `opencode-linux-x64` and `opencode-linux-arm64`: the worker software for Linux computers, the same version as the
+  app (`0.0.0-dev-202611301521`). The app installs and updates them on your workers itself.
+- `jacode-release-0.0.0-dev-202611301521.json`: the manifest the app and workers use to find and check this release.
+
+### Brought in from upstream OpenCode
+
+131 upstream commits, through `6bfb66a536` (2026-11-30). Highlights:
+
+- **Model picker**: free models group last, OpenCode accounts switch from the picker, Go usage shows there, and the
+  model chip shows a usage badge. Connecting OpenCode asks you to sign in first.
+- **Automations** ship for everyone: no Experimental switch any more, and a tidier list.
+- **Machines and workers**: native Windows workers, each machine's status in one place with the reason a refused one
+  is offline, only usable machines offered to the model, and cleaner links when a machine is removed.
+- **Tools**: read returns whole lines, grep output is capped and shows the part of a long line around a match, long
+  shell output keeps its start and end, and whole-file writes no longer race edits.
+- **Code Mode**: no fixed limits on `agent()` and `llm()` runs, clearer errors naming the failing call, and its calls
+  show flat in the New timeline.
+- **Memory**: one global memory workspace shared across projects, renamed to files.
+- **Agents**: markdown agent files can set `name` in their frontmatter, and an idle subagent's Claude process stops.
+- **Web search** fails over to another provider on quota and provider errors.
+- Many fixes across MCP connections and sign-in, Gemini and DeepSeek timeouts, sandbox confinement, the TUI and the
+  settings catalog.
+
+### Kept as JaCode has it
+
+Where upstream changed code JaCode had changed, JaCode's version stays: Auto rows in the redesigned model picker,
+Auto's scope on the model chip beside the new usage badge, project colors and the worker marker on tab avatars, the
+computer and worker icons on Home, and "chat" wording in new texts.
+
+### Left out
+
+Nothing. The Automations row under Settings › Experimental is gone because upstream turned automations on for everyone.
+
 ## 2026.11.27
 
 The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
