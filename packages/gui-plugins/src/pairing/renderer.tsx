@@ -1,5 +1,5 @@
-import { lazy, onCleanup, Suspense } from "solid-js"
-import { Command, SettingsPage, type Plugin, type ServerRef } from "@opencode/plugin/gui"
+import { lazy, onCleanup, Show, Suspense } from "solid-js"
+import { Command, SettingsPage, Slot, type Plugin, type ServerRef } from "@opencode/plugin/gui"
 import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Pairing } from "./contract"
 import type definition from "./index"
@@ -73,22 +73,46 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     run: () => layout.settings("pairing"),
   }))
 
-  // Fork feature: pair a device with the worker the open chat runs on.
+  // Fork feature: pair a device with the worker a chat runs on, from a QR button in that chat's header or the palette.
+  const pairWorker = async (server: ServerRef) => {
+    const { WorkerPairingDialog } = await import("./worker")
+
+    dialogs.open(() => <WorkerPairingDialog server={server} />)
+  }
+
+  const worker = (server: ServerRef | undefined) => (server && !server.builtin && server.connected ? server : undefined)
+
+  ctx.add(Slot, {
+    at: "session.header",
+    order: 6,
+    render: (input) => (
+      <Show when={worker(input.session.server)}>
+        {(server) => (
+          <ctx.ui.Tooltip value={ctx.t("worker.command")} placement="bottom">
+            <ctx.ui.IconButton
+              icon={ctx.icons.pair}
+              label={ctx.t("worker.command")}
+              variant="ghost"
+              size="small"
+              onClick={() => void pairWorker(server())}
+            />
+          </ctx.ui.Tooltip>
+        )}
+      </Show>
+    ),
+  })
+
   ctx.add(Command, () => {
-    const server = sessions.current()?.server
+    const server = worker(sessions.current()?.server)
 
     return {
       id: "open-worker",
       title: ctx.t("worker.command"),
       group: ctx.t("command.category.server"),
       keywords: "pair device qr phone worker remote",
-      enabled: !!server && !server.builtin && server.connected,
-      run: async () => {
-        if (!server || server.builtin) return
-
-        const { WorkerPairingDialog } = await import("./worker")
-
-        dialogs.open(() => <WorkerPairingDialog server={server} />)
+      enabled: !!server,
+      run: () => {
+        if (server) void pairWorker(server)
       },
     }
   })
