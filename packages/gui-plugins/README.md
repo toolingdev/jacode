@@ -816,13 +816,13 @@ const setup: Plugin.MainSetup = (ctx) => {
 export default setup
 ```
 
-4. **Write the window entry.** Pairing exists only on desktop, so setup returns at once on the web. Its settings sit as a section on the Workers page (`page: "servers"`); they are heavy, so they load behind `lazy()` and compiles while the app idles; its search entries are indexed without mounting it. Its nav icon is pairing's own, by its name in `ctx.icons`. The page receives the desktop's own server, found through `ctx.servers` by `builtin`, and `ctx.use(Pairing)`. The search entries for remote access and the display setting, like the settings themselves, exist only while main answers (see `main` under [Live and failure handling](#live-and-failure-handling)).
+4. **Write the window entry.** Pairing exists only on desktop, so setup returns at once on the web. Its settings sit as a section on the Workers page (`page: "servers"`); they are heavy, so they load behind `lazy()` and compiles while the app idles; its search entries are indexed without mounting it. Its nav icon is pairing's own, by its name in `ctx.icons`. The page receives the desktop's own server, found through `ctx.servers` by `builtin`, every other listed server as a worker a device can pair with directly, and `ctx.use(Pairing)`. A command pairs a device with the worker the open chat runs on. The search entries for remote access and the display setting, like the settings themselves, exist only while main answers (see `main` under [Live and failure handling](#live-and-failure-handling)).
 
 <!-- source: src/pairing/renderer.tsx -->
 
 ```tsx
 import { lazy, onCleanup, Suspense } from "solid-js"
-import { Command, SettingsPage, type Plugin } from "@opencode/plugin/gui"
+import { Command, SettingsPage, type Plugin, type ServerRef } from "@opencode/plugin/gui"
 import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Pairing } from "./contract"
 import type definition from "./index"
@@ -832,6 +832,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const layout = ctx.layout
   const servers = ctx.servers
   const pairing = ctx.use(Pairing)
+  const sessions = ctx.sessions
+  const dialogs = ctx.dialogs
   const Page = lazy(() => import("./page"))
   // Settings rows are small; load them while idle so settings opens without a blank row.
   onCleanup(onIdle(() => void Page.preload()))
@@ -842,6 +844,13 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       .list()
       .map((id) => servers.get(id))
       .find((server) => server?.builtin)
+
+  // Fork feature: every other server the app lists is a worker a device can pair with directly.
+  const workers = () =>
+    servers
+      .list()
+      .map((id) => servers.get(id))
+      .filter((server): server is ServerRef => !!server && !server.builtin)
 
   ctx.add(SettingsPage, {
     id: "pairing",
@@ -875,7 +884,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     },
     render: () => (
       <Suspense>
-        <Page server={local} pairing={pairing} />
+        <Page server={local} pairing={pairing} workers={workers} />
       </Suspense>
     ),
   })
@@ -886,6 +895,26 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     group: ctx.t("command.category.server"),
     run: () => layout.settings("pairing"),
   }))
+
+  // Fork feature: pair a device with the worker the open chat runs on.
+  ctx.add(Command, () => {
+    const server = sessions.current()?.server
+
+    return {
+      id: "open-worker",
+      title: ctx.t("worker.command"),
+      group: ctx.t("command.category.server"),
+      keywords: "pair device qr phone worker remote",
+      enabled: !!server && !server.builtin && server.connected,
+      run: async () => {
+        if (!server || server.builtin) return
+
+        const { WorkerPairingDialog } = await import("./worker")
+
+        dialogs.open(() => <WorkerPairingDialog server={server} />)
+      },
+    }
+  })
 }
 
 export default setup

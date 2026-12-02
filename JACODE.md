@@ -171,6 +171,12 @@ on again brings back what you chose. Nothing is reachable while JaCode's backgro
 Tailscale off removes JaCode's serve setting again. From a terminal: `opencode service get access-status`, and
 `opencode service set access '<json>'`.
 
+**Pair a device with a worker** (same page, below Ways in) lists each worker and pairs a phone or another computer
+straight to it, so the device talks to the worker without going through this computer. From a chat on a worker, the
+command palette's "Pair a device with this worker" opens the same QR code. It needs a worker the device can reach on
+its own, such as one listening on its Tailscale or network address; a worker reached only through this computer's
+SSH tunnel says so instead. On the worker itself, `opencode pair` prints the same code in a terminal.
+
 ## Connected tools in a chat
 
 The **Tools** pill above the composer lists the connected tools (MCP servers) with a switch each. Switch one off and

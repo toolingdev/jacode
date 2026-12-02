@@ -23,3 +23,26 @@ export function addressMethod(address: string) {
 
   return "custom"
 }
+
+/**
+ * Fork feature: the origins among a server's URLs that another device can open, in order and without repeats. Loopback
+ * and wildcard addresses only work on the machine itself, so they are left out.
+ */
+export function deviceAddresses(urls: readonly string[]) {
+  const origins = urls.flatMap((value) => {
+    const url = URL.parse(value)
+
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return []
+
+    if (["localhost", "0.0.0.0", "[::]", "[::1]"].includes(url.hostname) || url.hostname.startsWith("127.")) return []
+
+    return [url.origin]
+  })
+
+  return [...new Set(origins)]
+}
+
+/** Seconds as m:ss for a pairing code's countdown. */
+export function countdown(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+}

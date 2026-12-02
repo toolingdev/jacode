@@ -9,6 +9,16 @@ export default {
   "pair.unavailable": "Pairing is unavailable right now.",
   "dialog.description": "Scan the code with your phone's camera or JaCode on another device, or copy a link.",
   "dialog.links": "Which way in the code and link use",
+  "worker.title": "Pair a device with a worker",
+  "worker.description": "Connect a phone or another computer straight to {{name}}, without going through this Mac.",
+  "worker.offline": "Not connected right now.",
+  "worker.dialog.title": "Pair a device with {{name}}",
+  "worker.dialog.description": "Scan the code with your phone's camera or JaCode on another device, or copy a link.",
+  "worker.tailscale": "Tailscale addresses work only on devices signed in to the same tailnet.",
+  "worker.unreachable":
+    "This worker is reached only through this Mac, so another device cannot connect to it directly. Give it an address on Tailscale or your network first.",
+  "worker.error": "Could not get a pairing code from this worker.",
+  "worker.command": "Pair a device with this worker",
   "remote.title": "Remote access",
   "remote.description":
     "Paired devices reach JaCode on this computer over the internet. Turning it off disconnects them until you pair them again.",

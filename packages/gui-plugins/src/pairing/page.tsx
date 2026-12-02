@@ -3,7 +3,14 @@ import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui
 import { Loader } from "@opencode/ui/loader"
 import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack, type Accessor } from "solid-js"
 import { renderSVG } from "@opencode/util/qr"
-import { createKeyed, usePlugin, type DialogHandle, type Live, type IpcClient } from "@opencode/plugin/gui"
+import {
+  createKeyed,
+  usePlugin,
+  type DialogHandle,
+  type Live,
+  type IpcClient,
+  type ServerRef,
+} from "@opencode/plugin/gui"
 import type { Pairing } from "./contract"
 import { copyEffectFailed, createCopyState, transitionCopy, viewCopy, type CopyEffect } from "./copy-machine"
 import { createDispatch } from "./dispatch"
@@ -22,7 +29,8 @@ import {
   type PairingEvent,
 } from "./machine"
 import AccessMethods from "./access"
-import { addressMethod, remoteAddress } from "./remote"
+import WorkerPairing from "./worker"
+import { addressMethod, countdown, remoteAddress } from "./remote"
 
 type Client = IpcClient<typeof Pairing.spec>
 
@@ -48,6 +56,7 @@ export type PairingServer = {
 export default function PairingPage(props: {
   server: Accessor<PairingServer | undefined>
   pairing: Accessor<Live<Client>>
+  workers: Accessor<readonly ServerRef[]>
 }) {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
@@ -300,6 +309,7 @@ export default function PairingPage(props: {
         </Show>
       </ui.SettingsSection>
       <AccessMethods pairing={props.pairing} />
+      <WorkerPairing workers={props.workers} />
     </>
   )
 }
@@ -541,8 +551,4 @@ function DialogPairing(props: {
       </DialogBody>
     </Dialog>
   )
-}
-
-function countdown(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 }

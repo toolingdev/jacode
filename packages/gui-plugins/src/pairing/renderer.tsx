@@ -1,5 +1,5 @@
 import { lazy, onCleanup, Suspense } from "solid-js"
-import { Command, SettingsPage, type Plugin } from "@opencode/plugin/gui"
+import { Command, SettingsPage, type Plugin, type ServerRef } from "@opencode/plugin/gui"
 import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Pairing } from "./contract"
 import type definition from "./index"
@@ -9,6 +9,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const layout = ctx.layout
   const servers = ctx.servers
   const pairing = ctx.use(Pairing)
+  const sessions = ctx.sessions
+  const dialogs = ctx.dialogs
   const Page = lazy(() => import("./page"))
   // Settings rows are small; load them while idle so settings opens without a blank row.
   onCleanup(onIdle(() => void Page.preload()))
@@ -19,6 +21,13 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       .list()
       .map((id) => servers.get(id))
       .find((server) => server?.builtin)
+
+  // Fork feature: every other server the app lists is a worker a device can pair with directly.
+  const workers = () =>
+    servers
+      .list()
+      .map((id) => servers.get(id))
+      .filter((server): server is ServerRef => !!server && !server.builtin)
 
   ctx.add(SettingsPage, {
     id: "pairing",
@@ -52,7 +61,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     },
     render: () => (
       <Suspense>
-        <Page server={local} pairing={pairing} />
+        <Page server={local} pairing={pairing} workers={workers} />
       </Suspense>
     ),
   })
@@ -63,6 +72,26 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     group: ctx.t("command.category.server"),
     run: () => layout.settings("pairing"),
   }))
+
+  // Fork feature: pair a device with the worker the open chat runs on.
+  ctx.add(Command, () => {
+    const server = sessions.current()?.server
+
+    return {
+      id: "open-worker",
+      title: ctx.t("worker.command"),
+      group: ctx.t("command.category.server"),
+      keywords: "pair device qr phone worker remote",
+      enabled: !!server && !server.builtin && server.connected,
+      run: async () => {
+        if (!server || server.builtin) return
+
+        const { WorkerPairingDialog } = await import("./worker")
+
+        dialogs.open(() => <WorkerPairingDialog server={server} />)
+      },
+    }
+  })
 }
 
 export default setup
