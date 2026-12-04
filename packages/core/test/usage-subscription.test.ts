@@ -276,3 +276,69 @@ it.effect("a limit resets at the next UTC midnight, Monday or first of the month
     expect(UsageSubscription.nextReset("monthly", now)).toBe(Date.UTC(2026, 11, 1))
   }),
 )
+
+it.effect("reads the OpenCode Go allowance as percentage meters, marking a paused window", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const window = (status: string, percent: number, resetsAt: string) => ({ status, percent, resetsAt })
+    const subscriptions = yield* list(
+      [provider("opencode-go", { apiKey: "go-key" })],
+      () =>
+        Response.json({
+          usage: {
+            rolling: window("ok", 30, "2026-11-21T15:00:00.000Z"),
+            weekly: window("rate-limited", 100, "2026-11-23T00:00:00.000Z"),
+            monthly: window("ok", 50, "2026-12-01T00:00:00.000Z"),
+          },
+        }),
+      requests,
+    )
+
+    expect(subscriptions).toEqual([
+      {
+        providerID: Provider.ID.make("opencode-go"),
+        name: "Name of opencode-go",
+        active: true,
+        meters: [
+          {
+            unit: "percent",
+            window: "rolling",
+            used: 30,
+            limit: 100,
+            resetsAt: Date.parse("2026-11-21T15:00:00.000Z"),
+            limited: false,
+          },
+          {
+            unit: "percent",
+            window: "weekly",
+            used: 100,
+            limit: 100,
+            resetsAt: Date.parse("2026-11-23T00:00:00.000Z"),
+            limited: true,
+          },
+          {
+            unit: "percent",
+            window: "monthly",
+            used: 50,
+            limit: 100,
+            resetsAt: Date.parse("2026-12-01T00:00:00.000Z"),
+            limited: false,
+          },
+        ],
+      },
+    ])
+    expect(requests.map((request) => [request.url, request.headers.authorization])).toEqual([
+      ["https://opencode.ai/inference/go/v1/usage", "Bearer go-key"],
+    ])
+  }),
+)
+
+it.effect("a key OpenCode Go doesn't cover reports an inactive plan", () =>
+  Effect.gen(function* () {
+    const subscriptions = yield* list([provider("opencode-go", { apiKey: "zen-key" })], () =>
+      Response.json({ type: "error", error: { type: "EntitlementError" } }, { status: 403 }),
+    )
+
+    expect(subscriptions.map((item) => [item.active, item.meters.length])).toEqual([[false, 0]])
+  }),
+)

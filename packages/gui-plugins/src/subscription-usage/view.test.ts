@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { UsageSubscriptionHistory, UsageSubscriptionInfo } from "@opencode/client/promise"
-import { headline, meterRows, modelRows } from "./view"
+import { headline, meterRows, modelRows, providerCards } from "./view"
 
 const nanogpt: UsageSubscriptionInfo[] = [
   {
@@ -84,5 +84,53 @@ describe("subscription usage view", () => {
       },
       { key: "nanogpt-sub\nDeepSeek V4 Flash", model: "DeepSeek V4 Flash", requests: 1, input: 6, output: 2, cost: 0 },
     ])
+  })
+})
+
+describe("header allowance", () => {
+  test("prefers the chat's own provider over a fuller one elsewhere", () => {
+    const rows = meterRows([
+      ...nanogpt,
+      {
+        providerID: "opencode-go",
+        name: "OpenCode Go",
+        active: true,
+        meters: [{ unit: "percent", window: "weekly", used: 2, limit: 100 }],
+      },
+    ])
+
+    expect(headline(rows, "opencode-go")?.key).toBe("opencode-go\npercent\nweekly")
+    expect(headline(rows, "elsewhere")?.key).toBe("nanogpt-sub\ninput_tokens\nweekly")
+  })
+})
+
+describe("provider cards", () => {
+  const model = (providerID: string, id: string, input: number, steps = 1) => ({
+    model: { providerID, id },
+    steps,
+    tokens: { input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0,
+  })
+
+  test("gives every reporting or used provider a card, reporting ones first, and sums this app's calls", () => {
+    const cards = providerCards({
+      subscriptions: nanogpt,
+      histories: [],
+      stats: [
+        model("opencode-go", "deepseek-v4-pro", 500, 3),
+        model("opencode-go", "kimi-k3", 900),
+        model("zai", "glm", 50),
+      ],
+      names: new Map([["opencode-go", "OpenCode Go"]]),
+    })
+
+    expect(
+      cards.map((card) => [card.name, card.active, card.meters.length, card.local.steps, card.local.input]),
+    ).toEqual([
+      ["NanoGPT Subscription", true, 2, 0, 0],
+      ["OpenCode Go", undefined, 0, 4, 1400],
+      ["zai", undefined, 0, 1, 50],
+    ])
+    expect(cards[1]?.local.models.map((row) => row.model)).toEqual(["kimi-k3", "deepseek-v4-pro"])
   })
 })

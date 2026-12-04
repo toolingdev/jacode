@@ -419,11 +419,12 @@ export type WebSearchResult = { url: string; title?: string; content?: string; t
 export type UsageLimitsMeter = { percent: number; limited: boolean; resetsAt: number }
 
 export type UsageSubscriptionMeter = {
-  unit: "input_tokens" | "images" | "usd"
-  window: "daily" | "weekly" | "monthly" | "total"
+  unit: "input_tokens" | "images" | "usd" | "percent"
+  window: "rolling" | "daily" | "weekly" | "monthly" | "total"
   used: number
   limit: number
   resetsAt?: number
+  limited?: boolean
 }
 
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"

@@ -60,9 +60,12 @@ export const layer = Layer.effect(
         }),
       )
       // Two providers on one account and key, such as a chat and an image endpoint, report the same plan once.
-      return found.flat().filter((entry, index, all) =>
-        all.findIndex((other) => other.reader === entry.reader && other.key === entry.key) === index,
-      )
+      return found
+        .flat()
+        .filter(
+          (entry, index, all) =>
+            all.findIndex((other) => other.reader === entry.reader && other.key === entry.key) === index,
+        )
     })
 
     const list = Effect.fn("UsageSubscription.list")(function* () {
@@ -172,6 +175,8 @@ function storedKey(integrations: Integration.Interface, provider: Provider.Info)
     const credential = yield* integrations.connection
       .resolve(connection)
       .pipe(Effect.mapError((error) => new UnavailableError({ message: error.message, service: "usage" })))
+    // A signed-in account, such as OpenCode's, authorizes with its access token where a key would go.
+    if (credential?.type === "oauth") return credential.access
     return credential?.type === "key" ? credential.key : undefined
   })
 }
@@ -304,14 +309,22 @@ const OpenRouterCredits = Schema.Struct({
 
 /** The meters an OpenRouter key and account report: the key's spending limit, then the credits bought and spent. */
 export function openRouterMeters(
-  key: typeof OpenRouterKey.Type["data"],
-  credits: typeof OpenRouterCredits.Type["data"] | undefined,
+  key: (typeof OpenRouterKey.Type)["data"],
+  credits: (typeof OpenRouterCredits.Type)["data"] | undefined,
   now: number,
 ): Meter[] {
   const window: Meter["window"] =
-    key.limit_reset === "daily" || key.limit_reset === "weekly" || key.limit_reset === "monthly" ? key.limit_reset : "total"
+    key.limit_reset === "daily" || key.limit_reset === "weekly" || key.limit_reset === "monthly"
+      ? key.limit_reset
+      : "total"
   const used =
-    window === "daily" ? key.usage_daily : window === "weekly" ? key.usage_weekly : window === "monthly" ? key.usage_monthly : key.usage
+    window === "daily"
+      ? key.usage_daily
+      : window === "weekly"
+        ? key.usage_weekly
+        : window === "monthly"
+          ? key.usage_monthly
+          : key.usage
   const limit = key.limit
   const reset = window === "total" ? undefined : nextReset(window, now)
 
@@ -365,9 +378,59 @@ function readOpenRouter(http: HttpClient.HttpClient, provider: Provider.Info, ke
     } satisfies Info
   }).pipe(
     Effect.mapError(
-      (error) => new UnavailableError({ message: `OpenRouter usage is unavailable: ${error.message}`, service: "openrouter" }),
+      (error) =>
+        new UnavailableError({ message: `OpenRouter usage is unavailable: ${error.message}`, service: "openrouter" }),
     ),
   )
+}
+
+// OpenCode Go reports each window of its allowance only as a percentage. `GET /inference/go/v1/usage` answers for the
+// key that asks; a key Go doesn't cover gets 403.
+const OPENCODE_HOST = "opencode.ai"
+const GO_USAGE_URL = `https://${OPENCODE_HOST}/inference/go/v1/usage`
+
+const GoWindow = Schema.Struct({
+  status: Schema.Literals(["ok", "rate-limited"]),
+  percent: Schema.Finite,
+  resetsAt: Schema.DateFromString,
+})
+const GoUsage = Schema.Struct({ usage: Schema.Struct({ rolling: GoWindow, weekly: GoWindow, monthly: GoWindow }) })
+
+function readGo(http: HttpClient.HttpClient, provider: Provider.Info, key: string) {
+  return HttpClient.withScope(http)
+    .execute(HttpClientRequest.get(GO_USAGE_URL).pipe(HttpClientRequest.acceptJson, HttpClientRequest.bearerToken(key)))
+    .pipe(
+      Effect.flatMap((response) =>
+        response.status === 403
+          ? Effect.succeed<Info>({ providerID: provider.id, name: provider.name, active: false, meters: [] })
+          : HttpClientResponse.filterStatusOk(response).pipe(
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(GoUsage)),
+              Effect.map(
+                (body): Info => ({
+                  providerID: provider.id,
+                  name: provider.name,
+                  active: true,
+                  meters: (["rolling", "weekly", "monthly"] as const).map((window) => ({
+                    unit: "percent" as const,
+                    window,
+                    used: body.usage[window].percent,
+                    limit: 100,
+                    resetsAt: body.usage[window].resetsAt.getTime(),
+                    limited: body.usage[window].status === "rate-limited",
+                  })),
+                }),
+              ),
+            ),
+      ),
+      Effect.scoped,
+      Effect.mapError(
+        (error) =>
+          new UnavailableError({
+            message: `OpenCode Go usage is unavailable: ${error.message}`,
+            service: "opencode-go",
+          }),
+      ),
+    )
 }
 
 type Days = { readonly from: string; readonly to: string }
@@ -378,7 +441,11 @@ type Days = { readonly from: string; readonly to: string }
  */
 type Reader = {
   readonly matches: (provider: Provider.Info) => boolean
-  readonly usage: (http: HttpClient.HttpClient, provider: Provider.Info, key: string) => Effect.Effect<Info, UnavailableError>
+  readonly usage: (
+    http: HttpClient.HttpClient,
+    provider: Provider.Info,
+    key: string,
+  ) => Effect.Effect<Info, UnavailableError>
   readonly history?: (
     http: HttpClient.HttpClient,
     provider: Provider.Info,
@@ -402,5 +469,9 @@ const READERS: readonly Reader[] = [
   {
     matches: (provider) => servedFrom(provider, OPENROUTER_HOST) || provider.id === "openrouter",
     usage: readOpenRouter,
+  },
+  {
+    matches: (provider) => provider.id === "opencode-go",
+    usage: readGo,
   },
 ]

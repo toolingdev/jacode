@@ -9,14 +9,19 @@ const Instant = Schema.Finite.annotate({ description: "Milliseconds since the Un
 /** One allowance of a provider subscription: an amount that refills when its window resets. */
 export interface Meter extends Schema.Schema.Type<typeof Meter> {}
 export const Meter = Schema.Struct({
-  /** What the allowance counts: tokens, images, or money in US dollars (credits or a spending limit). */
-  unit: Schema.Literals(["input_tokens", "images", "usd"]),
-  /** How often the allowance refills; `total` never does, as with prepaid credits. */
-  window: Schema.Literals(["daily", "weekly", "monthly", "total"]),
+  /**
+   * What the allowance counts: tokens, images, money in US dollars (credits or a spending limit), or a share of an
+   * allowance the provider reports only as a percentage, with `limit` 100.
+   */
+  unit: Schema.Literals(["input_tokens", "images", "usd", "percent"]),
+  /** How often the allowance refills; `rolling` is a short window that starts with use, `total` never refills. */
+  window: Schema.Literals(["rolling", "daily", "weekly", "monthly", "total"]),
   used: Schema.Finite,
   limit: Schema.Finite,
   /** When the allowance refills; absent for one that never does. */
   resetsAt: Instant.pipe(Schema.optionalKey),
+  /** The provider refuses requests until the allowance refills. */
+  limited: Schema.Boolean.pipe(Schema.optionalKey),
 }).annotate({ identifier: "UsageSubscription.Meter" })
 
 /** What a configured provider's plan or account has used of its allowances: a subscription's, or prepaid credits. */

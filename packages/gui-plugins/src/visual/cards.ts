@@ -16,12 +16,14 @@ export const CARD_LABEL_KEYS = [
   "requests",
   "legend",
   "more",
+  "rolling",
   "daily",
   "weekly",
   "monthly",
   "input_tokens",
   "images",
   "usd",
+  "percent",
   "credits",
   "outline",
   "closing",
@@ -114,7 +116,9 @@ export const USAGE_CARD_SCRIPT = String.raw`(() => {${CARD_BASE}
         const amount = (value) => money ? "$" + (Number(value) || 0).toFixed(2) : count(value);
         const label = money && meter.window === "total" ? t("credits") : t(meter.window) + " " + t(meter.unit);
         const refill = meter.resetsAt === undefined ? "" : " · " + esc(t("refills")) + " " + until(meter.resetsAt, data.asOf ?? Date.now());
-        return '<div class="meter"><div class="row"><span><span class="big" style="color:' + level(percent) + '">' + percent + '%</span> <span class="of">' + esc(label) + '</span></span><span class="of">' + amount(meter.used) + " " + esc(t("of")) + " " + amount(meter.limit) + refill + "</span></div>" +
+        // A share-only allowance has no amounts to show beside its percentage.
+        const amounts = meter.unit === "percent" ? refill.replace(/^ · /, "") : amount(meter.used) + " " + esc(t("of")) + " " + amount(meter.limit) + refill;
+        return '<div class="meter"><div class="row"><span><span class="big" style="color:' + level(percent) + '">' + percent + '%</span> <span class="of">' + esc(label) + '</span></span><span class="of">' + amounts + "</span></div>" +
           '<div class="track"><div class="fill" style="width:' + percent + "%;background:" + level(percent) + '"></div></div></div>';
       }).join("") +
       (shown.length === 0 ? "" :

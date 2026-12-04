@@ -30144,11 +30144,11 @@
         "properties": {
           "unit": {
             "type": "string",
-            "enum": ["input_tokens", "images", "usd"]
+            "enum": ["input_tokens", "images", "usd", "percent"]
           },
           "window": {
             "type": "string",
-            "enum": ["daily", "weekly", "monthly", "total"]
+            "enum": ["rolling", "daily", "weekly", "monthly", "total"]
           },
           "used": {
             "type": "number"
@@ -30159,6 +30159,9 @@
           "resetsAt": {
             "type": "number",
             "description": "Milliseconds since the Unix epoch"
+          },
+          "limited": {
+            "type": "boolean"
           }
         },
         "required": ["unit", "window", "used", "limit"],

@@ -15,12 +15,13 @@ export const description = `Get what the user's model subscriptions and prepaid 
 export const Input = Schema.Struct({})
 
 const Meter = Schema.Struct({
-  unit: Schema.Literals(["input_tokens", "images", "usd"]),
-  window: Schema.Literals(["daily", "weekly", "monthly", "total"]),
+  unit: Schema.Literals(["input_tokens", "images", "usd", "percent"]),
+  window: Schema.Literals(["rolling", "daily", "weekly", "monthly", "total"]),
   used: Schema.Finite,
   limit: Schema.Finite,
   percent: Schema.Finite,
   resetsAt: Schema.optionalKey(Schema.Finite),
+  limited: Schema.optionalKey(Schema.Boolean),
 })
 
 const ModelUsage = Schema.Struct({

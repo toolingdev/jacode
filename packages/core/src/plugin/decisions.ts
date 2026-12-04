@@ -226,7 +226,8 @@ export const Plugin = define({
       const value = new Map(
         list.flatMap((info) => {
           const full = info.meters.filter(
-            (meter) => meter.unit !== "images" && meter.limit > 0 && meter.used / meter.limit >= EXHAUSTED,
+            (meter) =>
+              meter.unit !== "images" && (meter.limited === true || (meter.limit > 0 && meter.used / meter.limit >= EXHAUSTED)),
           )
 
           if (full.length === 0) return []

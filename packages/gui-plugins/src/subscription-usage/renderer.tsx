@@ -1,5 +1,6 @@
-import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
-import { createLatest, Slot, usePlugin, type MountedSession, type Plugin } from "@opencode/plugin/gui"
+import { createMemo, createSignal, For, lazy, Match, onCleanup, Show, Suspense, Switch } from "solid-js"
+import { createLatest, SettingsPage, Slot, usePlugin, type MountedSession, type Plugin } from "@opencode/plugin/gui"
+import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Menu } from "@opencode/ui/menu"
@@ -60,6 +61,16 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
   const usd = createMemo(() => new Intl.NumberFormat(i18n.locale(), { style: "currency", currency: "USD" }))
 
   const rows = createMemo(() => meterRows(usage.latest ?? []))
+  // The chat's provider: its pinned model's, else the one Auto last answered with.
+  const provider = createMemo(() => {
+    const id = props.session.id
+    const pinned = id ? props.session.server.data.session.get(id)?.model : undefined
+    const last = id
+      ? props.session.server.data.session.message.list(id).findLast((item) => item.type === "assistant")
+      : undefined
+
+    return pinned?.providerID ?? (last?.type === "assistant" ? last.model.providerID : undefined)
+  })
   const inactive = createMemo(() => (usage.latest ?? []).filter((subscription) => !subscription.active))
 
   const amount = createMemo(
@@ -71,7 +82,7 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
   )
 
   return (
-    <Show when={headline(rows())}>
+    <Show when={headline(rows(), provider())}>
       {(main) => (
         <Menu placement="bottom-end" gutter={4} modal={false} onOpenChange={setOpen}>
           <Tooltip value={ctx.t("view")} placement="bottom">
@@ -99,12 +110,19 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
                     <div class="flex min-w-0 items-center gap-4">
                       <span class="shrink-0 text-v2-text-text-muted">{ctx.t(`meter.${row.unit}.${row.window}`)}</span>
                       <span class="ml-auto min-w-0 truncate text-right tabular-nums text-v2-text-text-base">
-                        {(row.unit === "usd" ? usd() : amount()).format(row.used)} /{" "}
-                        {(row.unit === "usd" ? usd() : amount()).format(row.limit)} · {row.percent}%
+                        <Show when={row.unit !== "percent"} fallback={`${row.percent}%`}>
+                          {(row.unit === "usd" ? usd() : amount()).format(row.used)} /{" "}
+                          {(row.unit === "usd" ? usd() : amount()).format(row.limit)} · {row.percent}%
+                        </Show>
                       </span>
                     </div>
-                    <Show when={row.resetsAt}>
-                      {(at) => <span class="text-v2-text-text-faint">{ctx.t("resets", { time: time().format(at()) })}</span>}
+                    <Show when={row.limited}>
+                      <span class="text-v2-state-fg-danger">{ctx.t("limited")}</span>
+                    </Show>
+                    <Show when={!row.limited && row.resetsAt}>
+                      {(at) => (
+                        <span class="text-v2-text-text-faint">{ctx.t("resets", { time: time().format(at()) })}</span>
+                      )}
                     </Show>
                   </div>
                 )}
@@ -160,6 +178,33 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
 }
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
+  const Page = lazy(() => import("./page"))
+  // Load the page while idle so settings opens without a blank page.
+  onCleanup(onIdle(() => void Page.preload()))
+
+  // Fork feature: every provider's usage on one page, one card each.
+  ctx.add(SettingsPage, {
+    id: "usage",
+    icon: "status",
+    get title() {
+      return ctx.t("page.title")
+    },
+    get entries() {
+      return [
+        {
+          id: "usage",
+          title: ctx.t("page.title"),
+          keywords: "usage provider plan allowance limit quota credits tokens spent subscription",
+        },
+      ]
+    },
+    render: () => (
+      <Suspense>
+        <Page />
+      </Suspense>
+    ),
+  })
+
   ctx.add(Slot, {
     at: "session.header",
     order: 20,
