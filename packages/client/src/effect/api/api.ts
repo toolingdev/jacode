@@ -3318,6 +3318,9 @@ export type ExperimentalConfigDecisionsSetInput = {
     | undefined
   readonly allowPaid?: boolean | undefined
   readonly unrestricted?: ReadonlyArray<string> | undefined
+  readonly auto?: { readonly scope: string; readonly models: ReadonlyArray<string> } | undefined
+  readonly backup?: ReadonlyArray<string> | undefined
+  readonly backupFree?: boolean | undefined
   readonly plan?: boolean | undefined
   readonly confidence?: number | undefined
   readonly enabled?: boolean | undefined

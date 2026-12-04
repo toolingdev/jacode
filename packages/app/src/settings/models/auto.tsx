@@ -53,6 +53,8 @@ export const SettingsAuto: Component = () => {
       tiers: current?.tiers,
       allowPaid: current?.allowPaid,
       unrestricted: current?.unrestricted,
+      backup: current?.backup,
+      backupFree: current?.backupFree,
       plan: current?.plan,
       confidence: current?.confidence,
       ...patch,
@@ -161,6 +163,21 @@ export const SettingsAuto: Component = () => {
   ])
   const setUnrestricted = (next: readonly string[]) => change({ unrestricted: next.length > 0 ? [...next] : undefined })
 
+  // Models every chat moves to when its provider's allowance or credits run out, in the order tried, before the free
+  // models.
+  const backup = () => settings()?.backup ?? []
+
+  const backupOptions = createMemo((): Option[] => [
+    { value: UNSET, label: language.t("settings.auto.unrestricted.add") },
+    ...models
+      .list()
+      .filter((item) => !backup().includes(`${item.provider.id}/${item.id}`))
+      .map((item) => ({ value: `${item.provider.id}/${item.id}`, label: `${item.provider.name} · ${item.name}` }))
+      .toSorted((a, b) => a.label.localeCompare(b.label)),
+  ])
+
+  const setBackup = (next: readonly string[]) => change({ backup: next.length > 0 ? [...next] : undefined })
+
   return (
     <div class="flex flex-col gap-2 pb-6">
       <div class="flex flex-col gap-1">
@@ -237,7 +254,10 @@ export const SettingsAuto: Component = () => {
           description={language.t("settings.auto.plan.description")}
         >
           <div data-action="settings-auto-plan">
-            <Switch checked={settings()?.plan === true} onChange={(checked) => change({ plan: checked || undefined })} />
+            <Switch
+              checked={settings()?.plan === true}
+              onChange={(checked) => change({ plan: checked || undefined })}
+            />
           </div>
         </SettingsRow>
       </SettingsList>
@@ -265,7 +285,9 @@ export const SettingsAuto: Component = () => {
         <SettingsRow
           title={language.t("settings.auto.unrestricted.pick.title")}
           description={language.t(
-            unrestricted().length === 0 ? "settings.auto.unrestricted.empty" : "settings.auto.unrestricted.pick.description",
+            unrestricted().length === 0
+              ? "settings.auto.unrestricted.empty"
+              : "settings.auto.unrestricted.pick.description",
           )}
         >
           <Select
@@ -276,8 +298,60 @@ export const SettingsAuto: Component = () => {
             label={(option) => option.label}
             placement="bottom-end"
             gutter={6}
-            onSelect={(option) => option && option.value !== UNSET && setUnrestricted([...unrestricted(), option.value])}
+            onSelect={(option) =>
+              option && option.value !== UNSET && setUnrestricted([...unrestricted(), option.value])
+            }
           />
+        </SettingsRow>
+      </SettingsList>
+      <div class="flex flex-col gap-1 pt-4">
+        <h4 class="text-12-medium text-v2-text-text-base">{language.t("settings.auto.backup.title")}</h4>
+        <span class="text-12-regular text-v2-text-text-muted">{language.t("settings.auto.backup.about")}</span>
+      </div>
+      <SettingsList>
+        <For each={backup()}>
+          {(key, index) => (
+            <SettingsRow
+              title={named(key)}
+              description={language.t("settings.auto.unrestricted.order", { position: index() + 1 })}
+            >
+              <Button
+                data-action="settings-auto-backup-remove"
+                variant="ghost-muted"
+                onClick={() => setBackup(backup().filter((item) => item !== key))}
+              >
+                {language.t("settings.auto.unrestricted.remove")}
+              </Button>
+            </SettingsRow>
+          )}
+        </For>
+        <SettingsRow
+          title={language.t("settings.auto.unrestricted.pick.title")}
+          description={language.t(
+            backup().length === 0 ? "settings.auto.backup.empty" : "settings.auto.unrestricted.pick.description",
+          )}
+        >
+          <Select
+            data-action="settings-auto-backup-add"
+            options={backupOptions()}
+            current={backupOptions()[0]}
+            value={(option) => option.value}
+            label={(option) => option.label}
+            placement="bottom-end"
+            gutter={6}
+            onSelect={(option) => option && option.value !== UNSET && setBackup([...backup(), option.value])}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={language.t("settings.auto.backup.free.title")}
+          description={language.t("settings.auto.backup.free.description")}
+        >
+          <div data-action="settings-auto-backup-free">
+            <Switch
+              checked={settings()?.backupFree !== false}
+              onChange={(checked) => change({ backupFree: checked ? undefined : false })}
+            />
+          </div>
         </SettingsRow>
       </SettingsList>
       <div class="flex flex-col gap-1 pt-4">
@@ -314,11 +388,12 @@ export const SettingsAuto: Component = () => {
 const AutoFlow: Component<{ slot: (slot: Slot) => string | undefined }> = (props) => {
   const language = useLanguage()
 
-  const set = () => SLOTS.flatMap((slot) => {
-    const name = props.slot(slot)
+  const set = () =>
+    SLOTS.flatMap((slot) => {
+      const name = props.slot(slot)
 
-    return name ? [{ slot, name }] : []
-  })
+      return name ? [{ slot, name }] : []
+    })
 
   return (
     <div
@@ -330,17 +405,13 @@ const AutoFlow: Component<{ slot: (slot: Slot) => string | undefined }> = (props
           {language.t("settings.auto.flow.prompt.body")}
         </Step>
         <Arrow />
-        <Step title={language.t("settings.auto.flow.read.title")}>
-          {language.t("settings.auto.flow.read.body")}
-        </Step>
+        <Step title={language.t("settings.auto.flow.read.title")}>{language.t("settings.auto.flow.read.body")}</Step>
         <Arrow />
         <Step title={language.t("settings.auto.flow.filter.title")}>
           {language.t("settings.auto.flow.filter.body")}
         </Step>
         <Arrow />
-        <Step title={language.t("settings.auto.flow.pick.title")}>
-          {language.t("settings.auto.flow.pick.body")}
-        </Step>
+        <Step title={language.t("settings.auto.flow.pick.title")}>{language.t("settings.auto.flow.pick.body")}</Step>
         <Arrow />
         <Step title={language.t("settings.auto.flow.answer.title")}>
           {language.t("settings.auto.flow.answer.body")}

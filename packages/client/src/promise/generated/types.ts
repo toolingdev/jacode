@@ -1154,6 +1154,9 @@ export type ConfigExperimentalDecisions = {
   tiers?: { [x: string]: ConfigExperimentalAutoTiers }
   allowPaid?: boolean
   unrestricted?: Array<string>
+  auto?: { scope: string; models: Array<string> }
+  backup?: Array<string>
+  backupFree?: boolean
   plan?: boolean
   confidence?: number
   enabled?: boolean
@@ -5568,6 +5571,9 @@ export type ExperimentalConfigDecisionsSetInput = {
     | undefined
   readonly allowPaid?: boolean | undefined
   readonly unrestricted?: ReadonlyArray<string> | undefined
+  readonly auto?: { readonly scope: string; readonly models: ReadonlyArray<string> } | undefined
+  readonly backup?: ReadonlyArray<string> | undefined
+  readonly backupFree?: boolean | undefined
   readonly plan?: boolean | undefined
   readonly confidence?: number | undefined
   readonly enabled?: boolean | undefined

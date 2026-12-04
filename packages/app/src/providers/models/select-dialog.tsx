@@ -137,7 +137,12 @@ const ModelList: Component<{
   })
 
   const models = createMemo(() => controller.models(store.search))
-  const modelGroups = createMemo(() => controller.groups(models()))
+  // Fork feature: Auto rows lead the touch list as they do the desktop picker, until a search narrows it.
+  const modelGroups = createMemo(() =>
+    store.search.trim()
+      ? controller.groups(models())
+      : controller.withAuto(controller.groups(models()), language.t("dialog.model.auto")),
+  )
   const managed = createMemo(() => consoleModelGroup(controller.all()))
   const expanded = (provider: string) => store.search.length > 0 || !store.collapsed[provider]
   const managedIDs = createMemo(() => new Set(managed()?.providers.map((provider) => provider.id) ?? []))

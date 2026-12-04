@@ -57,11 +57,7 @@ test("an answer is acted on only when the decision model is sure enough", () => 
 })
 
 test("strength rises with price, reasoning and a stronger name, so free models can still be told apart", () => {
-  const free = build([
-    info("lite-chat", 0, 0),
-    info("big-thinking", 0, 0, { reasons: true }),
-    info("plain", 0, 0),
-  ])
+  const free = build([info("lite-chat", 0, 0), info("big-thinking", 0, 0, { reasons: true }), info("plain", 0, 0)])
   const strength = Object.fromEntries(free.map((item) => [item.key, item.strength]))
 
   expect(strength["nano/big-thinking"]).toBe(1)
@@ -122,7 +118,10 @@ test("Auto uses the decision model's pick from the list of the difficulty it was
     reason: "sure",
     model: { key: second },
   })
-  expect(DecisionsPlugin.choose({ ...base(lists), tier: "hard" })).toMatchObject({ reason: "band", model: lists.hard[0] })
+  expect(DecisionsPlugin.choose({ ...base(lists), tier: "hard" })).toMatchObject({
+    reason: "band",
+    model: lists.hard[0],
+  })
   expect(DecisionsPlugin.choose({ ...base(lists), tier: "quick", image: true }).model?.key).toBe("nano/vision")
 })
 
@@ -203,8 +202,14 @@ test("a prompt with images only moves to models that read them, and a refusing p
     DecisionsPlugin.fallback({ band: "image", image: true, lists, pool: mixed, tried: new Set(["nano/a"]) })?.key,
   ).toBe("other/b")
   expect(
-    DecisionsPlugin.fallback({ band: "everyday", image: false, lists, pool: mixed, tried: new Set(["nano/c"]), avoid: "nano" })
-      ?.key,
+    DecisionsPlugin.fallback({
+      band: "everyday",
+      image: false,
+      lists,
+      pool: mixed,
+      tried: new Set(["nano/c"]),
+      avoid: "nano",
+    })?.key,
   ).toBe("other/b")
 })
 
@@ -228,7 +233,9 @@ test("refused leaves answers alone, short or long", () => {
   expect(DecisionsPlugin.refused("Here is the script you asked for.")).toBe(false)
   expect(DecisionsPlugin.refused(undefined)).toBe(false)
   expect(DecisionsPlugin.refused("")).toBe(false)
-  expect(DecisionsPlugin.refused(`I can't help with the last part, but here is the rest. ${"Details. ".repeat(200)}`)).toBe(false)
+  expect(
+    DecisionsPlugin.refused(`I can't help with the last part, but here is the rest. ${"Details. ".repeat(200)}`),
+  ).toBe(false)
 })
 
 test("reply reads the words answering the latest prompt, and none when the reply did work", () => {
@@ -237,9 +244,16 @@ test("reply reads the words answering the latest prompt, and none when the reply
   const answered = { type: "assistant", content: [text("old answer")] }
 
   expect(
-    DecisionsPlugin.reply([user, answered, { type: "user", content: [text("second")] }, { type: "assistant", content: [text("I can't help with that.")] }]),
+    DecisionsPlugin.reply([
+      user,
+      answered,
+      { type: "user", content: [text("second")] },
+      { type: "assistant", content: [text("I can't help with that.")] },
+    ]),
   ).toBe("I can't help with that.")
-  expect(DecisionsPlugin.reply([user, { type: "assistant", content: [{ type: "tool" }, text("done")] }])).toBeUndefined()
+  expect(
+    DecisionsPlugin.reply([user, { type: "assistant", content: [{ type: "tool" }, text("done")] }]),
+  ).toBeUndefined()
   expect(DecisionsPlugin.reply([user])).toBeUndefined()
 })
 
@@ -248,4 +262,47 @@ test("hasImageContent finds an image a tool handed back, and nothing in text", (
   expect(DecisionsPlugin.hasImageContent([{ type: "file", mime: "application/pdf" }])).toBe(false)
   expect(DecisionsPlugin.hasImageContent("a screenshot was saved")).toBe(false)
   expect(DecisionsPlugin.hasImageContent(undefined)).toBe(false)
+})
+
+test("a used-up subscription allowance reported as a rate limit moves the prompt off the provider", () => {
+  expect(
+    DecisionsPlugin.switchable({
+      type: "provider.rate-limit",
+      message: 'Weekly included input token limit exceeded. Enable "Use balance" to continue.',
+    }),
+  ).toBe("provider")
+  expect(DecisionsPlugin.switchable({ type: "provider.rate-limit", message: "Too many requests, slow down" })).toBe(
+    "model",
+  )
+})
+
+const backupPool = build([
+  info("paid-pro", 2, 4, { provider: "router", reasons: true, context: 200_000 }),
+  info("free-small", 0, 0, { provider: "router", context: 32_000, reasons: true }),
+  info("free-flash", 0, 0, { provider: "zen", context: 200_000 }),
+  info("free-ultra", 0, 0, { provider: "router", context: 200_000, reasons: true }),
+  info("free-vision", 0, 0, { provider: "zen", context: 200_000, image: true }),
+])
+
+const pickBackup = (options: Partial<Parameters<typeof DecisionsPlugin.backup>[0]> = {}) =>
+  DecisionsPlugin.backup({
+    pool: backupPool,
+    listed: [],
+    free: true,
+    tried: new Set(),
+    image: false,
+    context: 128_000,
+    ...options,
+  })?.key
+
+test("a backup is the listed model first, then the strongest free model that holds the chat", () => {
+  expect(pickBackup({ listed: ["router/paid-pro"] })).toBe("router/paid-pro")
+  expect(pickBackup()).toBe("router/free-ultra")
+  expect(pickBackup({ tried: new Set(["router/free-ultra"]) })).not.toBe("router/free-small")
+  expect(pickBackup({ image: true })).toBe("zen/free-vision")
+})
+
+test("free backups can be turned off, leaving only the listed models", () => {
+  expect(pickBackup({ free: false })).toBeUndefined()
+  expect(pickBackup({ free: false, listed: ["router/paid-pro", "router/missing"] })).toBe("router/paid-pro")
 })

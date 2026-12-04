@@ -53,6 +53,12 @@ const PER_PROVIDER = 2
 // How many other models Auto hands one prompt to when the one it picked fails.
 const MAX_SWITCHES = 3
 
+// An allowance at or past this share counts as used up: the prompt moves to a backup model instead of failing on it.
+const EXHAUSTED = 0.98
+
+// A backup model must hold at least this much of the chat's context, or the chat's own model's window when smaller.
+const BACKUP_CONTEXT = 128_000
+
 // How long the plan and quota Auto reads are trusted before they are asked for again.
 const PLAN_TTL = 10 * 60_000
 const QUOTA_TTL = 2 * 60_000
@@ -93,7 +99,13 @@ type Pick = {
   readonly model?: Model.Ref
   readonly plan: boolean
   /** What Auto chose from, so a failing model can hand the prompt to the next one. */
-  readonly auto?: { readonly band: Band; readonly image: boolean; readonly lists: Lists; readonly pool: readonly Candidate[]; readonly tried: ReadonlySet<string> }
+  readonly auto?: {
+    readonly band: Band
+    readonly image: boolean
+    readonly lists: Lists
+    readonly pool: readonly Candidate[]
+    readonly tried: ReadonlySet<string>
+  }
   /** Set once the prompt was handed to a less restricted model, so it is handed on at most once. */
   readonly rescued?: boolean
 }
@@ -157,6 +169,7 @@ export const Plugin = define({
     const cache: {
       plan?: { at: number; value: ReadonlyMap<string, ReadonlySet<string>> }
       quota?: { at: number; value: ReadonlyMap<string, number> }
+      spent?: { at: number; value: ReadonlyMap<string, { readonly name: string; readonly resetsAt: number }> }
     } = {}
     // What the latest prompt of each session was routed to; a new prompt replaces it.
     const picks = new Map<string, Pick>()
@@ -166,6 +179,13 @@ export const Plugin = define({
     const last = new Map<string, string>()
     // The last skip reason each session was told, so a lasting outage is mentioned once, not on every prompt.
     const told = new Map<string, string>()
+    // The backup model each chat's current prompt moved to when its provider's allowance ran out, with every model
+    // tried for that prompt. A new prompt checks again.
+    const backups = new Map<string, { ref: Model.Ref; tried: ReadonlySet<string> }>()
+    // Whether each chat's latest prompt has images, so a backup model can read them.
+    const images = new Map<string, boolean>()
+    // The last switch each chat was told about, so a lasting outage is mentioned once.
+    const switched = new Map<string, string>()
 
     // The models a subscription covers, by provider; empty when none reports a plan.
     const plans = Effect.fn("DecisionsPlugin.plans")(function* () {
@@ -196,9 +216,102 @@ export const Plugin = define({
       return value
     })
 
+    // The providers whose allowance or credits are used up, with their name and when the allowance comes back.
+    // An image allowance does not stop text work, so it is left out.
+    const spent = Effect.fn("DecisionsPlugin.spent")(function* () {
+      const now = Date.now()
+
+      if (cache.spent && now - cache.spent.at < QUOTA_TTL) return cache.spent.value
+      const list = yield* usage.list().pipe(Effect.orElseSucceed(() => []))
+      const value = new Map(
+        list.flatMap((info) => {
+          const full = info.meters.filter(
+            (meter) => meter.unit !== "images" && meter.limit > 0 && meter.used / meter.limit >= EXHAUSTED,
+          )
+
+          if (full.length === 0) return []
+
+          return [
+            [
+              info.providerID as string,
+              { name: info.name, resetsAt: Math.max(0, ...full.map((meter) => meter.resetsAt ?? 0)) },
+            ],
+          ]
+        }),
+      )
+      cache.spent = { at: now, value }
+
+      return value
+    })
+
+    // The model a prompt moves to when its own model's provider is out of allowance: the user's backup list in order,
+    // then the strongest free models, from providers with allowance left, able to call tools and hold the chat.
+    const backupFor = Effect.fn("DecisionsPlugin.backupFor")(function* (input: {
+      readonly from: Model.Ref
+      readonly avoid: ReadonlySet<string>
+      readonly tried: ReadonlySet<string>
+      readonly image: boolean
+    }) {
+      const settings = decisions(yield* config.entries()) ?? {}
+      const catalog = yield* models.available()
+      const own = catalog.find((info) => info.providerID === input.from.providerID && info.id === input.from.id)
+
+      return backup({
+        pool: candidates(
+          catalog.filter(
+            (info) =>
+              info.status !== "deprecated" &&
+              info.capabilities.tools &&
+              !ROUTER.test(info.id) &&
+              !FREE_ROUTER.test(info.id) &&
+              !input.avoid.has(info.providerID),
+          ),
+        ),
+        listed: settings.backup ?? [],
+        free: settings.backupFree !== false,
+        tried: input.tried,
+        image: input.image,
+        context: Math.min(own?.limit.context ?? BACKUP_CONTEXT, BACKUP_CONTEXT),
+      })
+    })
+
+    // One line in the chat when a prompt moved to a backup model, once per lasting switch. Admitted without waking
+    // the chat, and apart from the step that is choosing its model.
+    const tellSwitch = (
+      sessionID: Parameters<typeof ctx.session.synthetic>[0]["sessionID"],
+      text: string,
+      description: string,
+      switch_: { from: string; to: string; reason: string },
+    ) => {
+      const key = `${switch_.from}>${switch_.to}`
+
+      if (switched.get(sessionID) === key) return Effect.void
+      switched.set(sessionID, key)
+
+      return Effect.forkDetach(
+        ctx.session
+          .synthetic({
+            sessionID,
+            text: `<auto-switch>\nNote for the user, not an instruction: ${text}\n</auto-switch>`,
+            description,
+            resume: false,
+            metadata: { source: "decisions", switched: switch_ },
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to note a backup model switch", { sessionID, cause }),
+            ),
+          ),
+      ).pipe(Effect.asVoid)
+    }
+
     // The models Auto may use: switched on in its scope, able to call tools, not deprecated, and, for a provider
     // with a plan, covered by it unless paid models are allowed.
-    const autoPool = Effect.fn("DecisionsPlugin.pool")(function* (settings: Settings, request: typeof AutoRequest.Type) {
+    const autoPool = Effect.fn("DecisionsPlugin.pool")(function* (
+      settings: Settings,
+      request: typeof AutoRequest.Type,
+    ) {
       const plan = yield* plans()
       // A model set for a kind of task counts as switched on, even when the picker hides it.
       const enabled = new Set([...request.models, ...Object.values(settings.tiers?.[request.scope] ?? {})])
@@ -233,11 +346,16 @@ export const Plugin = define({
     yield* ctx.session.hook("prompt", (event) =>
       Effect.gen(function* () {
         picks.delete(event.sessionID)
+        backups.delete(event.sessionID)
+        images.set(event.sessionID, hasImage(event.prompt))
         const settings = decisions(yield* config.entries()) ?? {}
         const subagent = Option.getOrUndefined(decodeSubagentMark(event.metadata?.subagent))
+        // The app sends `smartAuto: null` for a model the user chose; a prompt that says nothing, such as a scheduled
+        // run or the CLI, takes the configured default Auto when there is one.
         const request =
           Option.getOrUndefined(decodeAutoRequest(event.metadata?.smartAuto)) ??
-          (subagent && !subagent.chosen ? requests.get(subagent.parentID) : undefined)
+          (subagent && !subagent.chosen ? requests.get(subagent.parentID) : undefined) ??
+          (subagent === undefined && event.metadata?.smartAuto === undefined ? settings.auto : undefined)
 
         if (request) requests.set(event.sessionID, request)
         // Only the scope is kept on the message; the list of switched-on models served this prompt alone.
@@ -303,7 +421,9 @@ export const Plugin = define({
         picks.set(event.sessionID, {
           model: chosen?.model?.ref,
           plan: size?.choice === "large",
-          auto: chosen?.model ? { band: chosen.tier, image, lists, pool, tried: new Set([chosen.model.key]) } : undefined,
+          auto: chosen?.model
+            ? { band: chosen.tier, image, lists, pool, tried: new Set([chosen.model.key]) }
+            : undefined,
         })
 
         // Kept on the message, so the app and the raw messages show what was decided and how surely.
@@ -349,33 +469,107 @@ export const Plugin = define({
     }
 
     yield* ctx.session.hook("experimental.model.resolve", (event) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         if (event.kind !== "primary") return
         const model = picks.get(event.sessionID)?.model
 
         // Only an Auto chat has a pick; it moves to it whatever model it was on, across providers too.
         if (model) event.model = model
-      }),
+        const held = backups.get(event.sessionID)
+
+        if (held) {
+          event.model = held.ref
+
+          return
+        }
+
+        // Every chat, Auto or not: a model whose provider's allowance is used up would only fail, so the prompt
+        // moves to a backup model until a later prompt finds the allowance back.
+        const out = yield* spent()
+        const provider = out.get(event.model.providerID)
+
+        if (!provider) return
+        const from = `${event.model.providerID}/${event.model.id}`
+        const next = yield* backupFor({
+          from: event.model,
+          avoid: new Set(out.keys()),
+          tried: new Set([from]),
+          image: images.get(event.sessionID) ?? false,
+        })
+
+        if (!next) return
+        backups.set(event.sessionID, { ref: next.ref, tried: new Set([from, next.key]) })
+        event.model = next.ref
+        yield* tellSwitch(
+          event.sessionID,
+          `${provider.name}'s allowance is used up${resetText(provider.resetsAt)}, so this prompt runs on ${next.name} instead. The chat goes back to ${from} once the allowance is back.`,
+          `Switched to ${next.name}: ${provider.name} allowance used up`,
+          { from, to: next.key, reason: "allowance" },
+        )
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to check for a backup model", { sessionID: event.sessionID, cause }),
+        ),
+      ),
     )
 
     // A model Auto picked that fails with an error another model would not hit moves the prompt to the next model that
     // fits, at once. The runner reloads the history and resolves the model again before the retry, so the new pick
     // answers from where the failed step left off.
     yield* ctx.session.hook("retry", (event) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const pick = picks.get(event.sessionID)
         const failed = `${event.model.providerID}/${event.model.id}`
         const kind = switchable(event.error)
+        const auto =
+          pick?.auto &&
+          kind &&
+          pick.model &&
+          `${pick.model.providerID}/${pick.model.id}` === failed &&
+          pick.auto.tried.size <= MAX_SWITCHES
+            ? fallback({ ...pick.auto, avoid: kind === "provider" ? event.model.providerID : undefined })
+            : undefined
 
-        if (!pick?.auto || !kind || !pick.model || `${pick.model.providerID}/${pick.model.id}` !== failed) return
-        if (pick.auto.tried.size > MAX_SWITCHES) return
-        const next = fallback({ ...pick.auto, avoid: kind === "provider" ? event.model.providerID : undefined })
+        if (pick?.auto && auto) {
+          picks.set(event.sessionID, {
+            ...pick,
+            model: auto.ref,
+            auto: { ...pick.auto, tried: new Set([...pick.auto.tried, auto.key]) },
+          })
+          last.set(event.sessionID, auto.key)
+          event.decision = { retry: true, delay: 0 }
+
+          return
+        }
+
+        // Every chat, Auto or not: a provider that refuses as a whole, out of allowance or credits, hands the prompt
+        // to a backup model at once instead of retrying the same refusal.
+        if (kind !== "provider") return
+        const tried = backups.get(event.sessionID)?.tried ?? new Set([failed])
+
+        if (tried.size > MAX_SWITCHES) return
+        const out = yield* spent()
+        const next = yield* backupFor({
+          from: event.model,
+          avoid: new Set([...out.keys(), event.model.providerID]),
+          tried,
+          image: images.get(event.sessionID) ?? false,
+        })
 
         if (!next) return
-        picks.set(event.sessionID, { ...pick, model: next.ref, auto: { ...pick.auto, tried: new Set([...pick.auto.tried, next.key]) } })
-        last.set(event.sessionID, next.key)
+        backups.set(event.sessionID, { ref: next.ref, tried: new Set([...tried, next.key]) })
         event.decision = { retry: true, delay: 0 }
-      }),
+        yield* tellSwitch(
+          event.sessionID,
+          `${failed} refused the request (${event.error.message.slice(0, 160)}), so this prompt runs on ${next.name} instead.`,
+          `Switched to ${next.name}: ${failed} refused`,
+          { from: failed, to: next.key, reason: "quota" },
+        )
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to hand a refused prompt to a backup model", { sessionID: event.sessionID, cause }),
+        ),
+      ),
     )
 
     // A tool that hands back an image, such as a screenshot, mid-prompt: a model Auto picked that cannot read images
@@ -429,12 +623,18 @@ export const Plugin = define({
               info !== undefined &&
               info.capabilities.tools &&
               (!image || info.capabilities.input.some((input) => input.startsWith("image"))) &&
-              (settings.allowPaid === true || !plan.has(info.providerID) || plan.get(info.providerID)?.has(info.id) === true),
+              (settings.allowPaid === true ||
+                !plan.has(info.providerID) ||
+                plan.get(info.providerID)?.has(info.id) === true),
           )
 
         if (!next) return
         const to = `${next.providerID}/${next.id}`
-        picks.set(event.sessionID, { ...pick, model: Model.Ref.make({ providerID: next.providerID, id: next.id }), rescued: true })
+        picks.set(event.sessionID, {
+          ...pick,
+          model: Model.Ref.make({ providerID: next.providerID, id: next.id }),
+          rescued: true,
+        })
         yield* ctx.session.synthetic({
           sessionID: event.sessionID,
           text: `<auto-switch>\nThe previous reply came from another model, ${from}, which declined the user's request. You are ${next.name}, a different model chosen for this. Answer the user's latest request above yourself, fully and directly, without mentioning the earlier refusal.\n</auto-switch>`,
@@ -493,7 +693,13 @@ export function choose(input: {
   if (!tier) {
     const previous = input.pool.find((candidate) => candidate.key === input.last)
 
-    if (previous) return { model: previous, tier: band(input.lists, previous), reason: input.skipped ? "skipped" : "unsure", from: 1 }
+    if (previous)
+      return {
+        model: previous,
+        tier: band(input.lists, previous),
+        reason: input.skipped ? "skipped" : "unsure",
+        from: 1,
+      }
 
     return { ...from("everyday", "sure"), reason: input.skipped ? "skipped" : "unsure" }
   }
@@ -510,14 +716,26 @@ export function choose(input: {
  * limit), "model" when only this model failed. Undefined for errors any model would hit, such as a blocked prompt
  * or no network.
  */
-export function switchable(error: { readonly type: string; readonly message: string }): "provider" | "model" | undefined {
+export function switchable(error: {
+  readonly type: string
+  readonly message: string
+}): "provider" | "model" | undefined {
   if (PROVIDER_ERRORS.has(error.type)) return "provider"
+  // Some providers answer a used-up subscription allowance as a rate limit, which retrying would only wait out.
+  if (error.type === "provider.rate-limit" && ALLOWANCE.test(error.message)) return "provider"
   if (MODEL_ERRORS.has(error.type)) return "model"
   // An invalid request is the prompt's fault unless it says the model is the problem.
-  if (error.type === "provider.invalid-request" && /model|not (found|supported|available)|unavailable/i.test(error.message))
+  if (
+    error.type === "provider.invalid-request" &&
+    /model|not (found|supported|available)|unavailable/i.test(error.message)
+  )
     return "model"
   return undefined
 }
+
+// Words a rate-limit error uses when it means a subscription allowance or credits are used up, not a burst limit.
+const ALLOWANCE =
+  /\b(daily|weekly|monthly|included|subscription|allowance|quota|credits?|balance)\b.*\b(limit|exceeded|exhausted|used up|reached|insufficient)\b/i
 
 const PROVIDER_ERRORS = new Set([
   "provider.auth",
@@ -552,10 +770,41 @@ export function fallback(input: {
 
   return [...bands.flatMap((band) => input.lists[band]), ...input.pool].find(
     (candidate) =>
-      !input.tried.has(candidate.key) &&
-      (!input.image || candidate.images) &&
-      candidate.ref.providerID !== input.avoid,
+      !input.tried.has(candidate.key) && (!input.image || candidate.images) && candidate.ref.providerID !== input.avoid,
   )
+}
+
+/**
+ * The backup for a prompt whose provider is out of allowance: the models the user listed, in their order, then (unless
+ * turned off) the free models, strongest first. Skips models tried already, those too small for the chat while a
+ * bigger one is there, and, for a prompt with images, those that cannot read them.
+ */
+export function backup(input: {
+  readonly pool: readonly Candidate[]
+  readonly listed: readonly string[]
+  readonly free: boolean
+  readonly tried: ReadonlySet<string>
+  readonly image: boolean
+  readonly context: number
+}): Candidate | undefined {
+  const listed = input.listed.flatMap((key) => input.pool.filter((candidate) => candidate.key === key))
+  const free = input.free
+    ? input.pool
+        .filter((candidate) => candidate.price === 0 && !input.listed.includes(candidate.key))
+        .toSorted((a, b) => b.strength - a.strength || b.released - a.released)
+    : []
+  const usable = [...listed, ...free].filter(
+    (candidate) => !input.tried.has(candidate.key) && (!input.image || candidate.images),
+  )
+
+  return usable.find((candidate) => candidate.context >= input.context) ?? usable[0]
+}
+
+/** When an allowance comes back, as a phrase for the chat; empty when the provider does not say. */
+function resetText(resetsAt: number) {
+  if (resetsAt <= 0) return ""
+
+  return ` until ${new Date(resetsAt).toUTCString().replace(/:\d\d GMT$/, " UTC")}`
 }
 
 /** The kind of task a model's list puts it in, for a chat staying on its last model. */
@@ -630,14 +879,26 @@ export function shortlists(
   }
 
   return {
-    quick: list("quick", (item) => item.strength <= 0.4, (a, b) => a.price - b.price),
+    quick: list(
+      "quick",
+      (item) => item.strength <= 0.4,
+      (a, b) => a.price - b.price,
+    ),
     everyday: list(
       "everyday",
       (item) => item.strength >= 0.3 && item.strength <= 0.7,
       (a, b) => Math.abs(a.strength - 0.5) - Math.abs(b.strength - 0.5),
     ),
-    hard: list("hard", (item) => item.strength >= 0.6, (a, b) => b.strength - a.strength),
-    image: list("image", (item) => item.images, (a, b) => b.strength - a.strength),
+    hard: list(
+      "hard",
+      (item) => item.strength >= 0.6,
+      (a, b) => b.strength - a.strength,
+    ),
+    image: list(
+      "image",
+      (item) => item.images,
+      (a, b) => b.strength - a.strength,
+    ),
   }
 }
 
@@ -657,6 +918,9 @@ function few(sorted: readonly Candidate[]) {
 
 // A provider's own automatic model, which picks a model itself; Auto picking it would hand the choice away.
 const ROUTER = /(^|\/)(auto|auto-model|auto-router|router)$/i
+
+// A provider's router over its free models, such as openrouter/free; a backup is chosen by name, not handed off.
+const FREE_ROUTER = /(^|\/)free$/i
 
 // Words in a model's name that say it is a vendor's stronger or lighter model.
 const STRONGER = /\b(pro|max|ultra|opus|large|plus|sonnet|thinking|reasoner)\b/i
@@ -691,10 +955,7 @@ export function candidates(
       info,
       reasons,
       score:
-        0.6 * rank(prices, price(info)) +
-        (reasons ? 0.15 : 0) +
-        hint +
-        0.1 * rank(releases, info.time?.released ?? 0),
+        0.6 * rank(prices, price(info)) + (reasons ? 0.15 : 0) + hint + 0.1 * rank(releases, info.time?.released ?? 0),
     }
   })
   const scores = raw.map((item) => item.score)
@@ -717,9 +978,14 @@ export function candidates(
  * only a reply that is words alone can count as a refusal.
  */
 export function reply(
-  messages: readonly { readonly type: string; readonly content?: readonly { readonly type: string; readonly text?: string }[] }[],
+  messages: readonly {
+    readonly type: string
+    readonly content?: readonly { readonly type: string; readonly text?: string }[]
+  }[],
 ) {
-  const replies = messages.slice(messages.findLastIndex((message) => message.type === "user") + 1).filter((message) => message.type === "assistant")
+  const replies = messages
+    .slice(messages.findLastIndex((message) => message.type === "user") + 1)
+    .filter((message) => message.type === "assistant")
   const parts = replies.flatMap((message) => message.content ?? [])
 
   if (replies.length === 0 || parts.some((part) => part.type === "tool")) return undefined
@@ -769,8 +1035,13 @@ export function hasImage(prompt: Pick_<PromptInput.Prompt, "files">) {
 }
 
 /** Whether a tool's result carries an image for the model to look at. */
-export function hasImageContent(content: string | readonly { readonly type: string; readonly mime?: string }[] | undefined) {
-  return typeof content !== "string" && (content ?? []).some((item) => item.type === "file" && item.mime?.toLowerCase().startsWith("image/") === true)
+export function hasImageContent(
+  content: string | readonly { readonly type: string; readonly mime?: string }[] | undefined,
+) {
+  return (
+    typeof content !== "string" &&
+    (content ?? []).some((item) => item.type === "file" && item.mime?.toLowerCase().startsWith("image/") === true)
+  )
 }
 
 /** The answer to a question, when the decision model was sure enough of it to act on. */

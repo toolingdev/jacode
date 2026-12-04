@@ -44,6 +44,18 @@ export const Decisions = Schema.Struct({
     description:
       "Models with fewer restrictions, as providerID/modelID, in the order tried. When the model Auto picked declines a request and does no work, Auto hands the request to the first of these that fits, once per prompt, and the chat says so. Empty or left out, a refusal stays as it is.",
   }),
+  auto: Schema.Struct({ scope: Schema.String, models: Schema.Array(Schema.String) }).pipe(optional).annotate({
+    description:
+      'Auto for prompts that do not say which model to use, such as scheduled runs and the CLI: "scope" is "all" or one provider\'s id, "models" the providerID/modelID models Auto may pick from. A model chosen in the app still wins. Left out, those prompts use the chat\'s model.',
+  }),
+  backup: Schema.Array(Schema.String).pipe(optional).annotate({
+    description:
+      "Backup models, as providerID/modelID, in the order tried. When a chat's model belongs to a provider whose subscription allowance or credits are used up, or that refuses a request for that reason, the prompt moves to the first of these that fits, then to the strongest free model, and the chat says so. Applies to every chat, Auto or not.",
+  }),
+  backupFree: Schema.Boolean.pipe(optional).annotate({
+    description:
+      "After the backup models, try the strongest free models a connected provider offers. Defaults to true.",
+  }),
   plan: Schema.Boolean.pipe(optional).annotate({
     description:
       "Ask whether a prompt is a large task, and have the assistant reply with a short plan and wait before starting one. Applies to every chat. Defaults to false.",
