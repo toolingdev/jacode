@@ -1,4 +1,4 @@
-import { Show, createMemo, type ComponentProps, type JSX } from "solid-js"
+import { For, Show, createMemo, type ComponentProps, type JSX } from "solid-js"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
 import { Button } from "@opencode/ui/button"
 import { Menu } from "@opencode/ui/menu"
@@ -74,6 +74,45 @@ export function SessionContextUsage(props: {
   const spent = createMemo(() => (props.session.id ? props.session.server.data.session.cost(props.session.id) : 0))
 
   const cost = createMemo(() => usd().format(spent()))
+
+  // Fork feature: a chat can switch providers, so the hover splits what this chat spent by provider. Helper chats are
+  // in the header's total but not here.
+  const byProvider = createMemo(() => {
+    const steps = messages().flatMap((item) => (item.type === "assistant" ? [item] : []))
+
+    return [...new Set(steps.map((item) => item.model.providerID))].map((providerID) => {
+      const own = steps.filter((item) => item.model.providerID === providerID)
+
+      return {
+        providerID,
+        name: (own[0] && catalogModel(props.session, own[0].model)?.provider.name) ?? providerID,
+        count: own.length,
+        cost: own.reduce((sum, item) => sum + (item.cost ?? 0), 0),
+      }
+    })
+  })
+
+  const helpers = createMemo(() => spent() - byProvider().reduce((sum, item) => sum + item.cost, 0) > 0.005)
+
+  const hover = () => (
+    <div class="flex flex-col gap-0.5">
+      <span>{ctx.t("usage.toggle")}</span>
+      <For each={byProvider()}>
+        {(item) => (
+          <span class="tabular-nums opacity-80">
+            {ctx.t("usage.provider", {
+              name: item.name,
+              count: item.count.toLocaleString(i18n.locale()),
+              cost: usd().format(item.cost),
+            })}
+          </span>
+        )}
+      </For>
+      <Show when={helpers()}>
+        <span class="opacity-80">{ctx.t("usage.helpers")}</span>
+      </Show>
+    </div>
+  )
 
   // Fork feature: providers on a flat-rate subscription, whose $0.00 means nothing; the header's ring shows their quota.
   const subscribed = createLatest(
@@ -183,7 +222,7 @@ export function SessionContextUsage(props: {
         <Show
           when={variant() === "indicator"}
           fallback={
-            <Tooltip value={ctx.t("usage.toggle")} placement={props.placement ?? "top"}>
+            <Tooltip value={hover()} placement={props.placement ?? "top"}>
               <Button
                 type="button"
                 variant="ghost-muted"

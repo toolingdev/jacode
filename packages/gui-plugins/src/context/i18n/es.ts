@@ -28,4 +28,6 @@ export default {
   "export.failed.title": "No se pudo exportar la sesión",
   "export.failed.description": "Se produjo un error al exportar la sesión",
   "usage.toggle": "Mostrar u ocultar el contexto del chat",
+  "usage.provider": "{{name}} · {{count}} llamadas · {{cost}}",
+  "usage.helpers": "El total incluye los chats auxiliares",
 }

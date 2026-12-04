@@ -76,89 +76,129 @@ export function modelRows(histories: readonly UsageSubscriptionHistory[]): reado
     .toSorted((a, b) => b.input + b.output - (a.input + a.output))
 }
 
-/** One model's calls through this app over the dashboard's range. */
-export type LocalModelRow = {
-  readonly key: string
-  readonly model: string
+/** Calls, tokens and money over the usage page's range. */
+export type Tally = {
   readonly steps: number
   readonly input: number
   readonly output: number
   readonly cost: number
 }
 
-/** One provider's card on the usage page: what its plan reports, what it recorded, and what this app counted. */
-export type ProviderCard = {
-  readonly providerID: string
-  readonly name: string
-  /** Undefined when no reader knows the provider, so its plan is not reported. */
-  readonly active: boolean | undefined
-  readonly meters: readonly MeterRow[]
-  readonly recorded: readonly ModelRow[]
-  readonly local: {
-    readonly steps: number
-    readonly input: number
-    readonly output: number
-    readonly cost: number
-    readonly models: readonly LocalModelRow[]
-  }
-}
+/** One model's calls over the usage page's range, across every computer. */
+export type LocalModelRow = Tally & { readonly key: string; readonly model: string }
 
-/**
- * A card for every provider that reports a plan or that this app used over the range, so a new provider gets its card
- * without any change here. Providers with a reported plan come first, in the server's order, then the busiest.
- */
-export function providerCards(input: {
+/** What one computer reports for the usage page. */
+export type Computer = {
+  readonly id: string
+  readonly name: string
   readonly subscriptions: readonly UsageSubscriptionInfo[]
   readonly histories: readonly UsageSubscriptionHistory[]
   readonly stats: readonly SessionStatsModelUsage[]
   readonly names: ReadonlyMap<string, string>
-}): readonly ProviderCard[] {
+}
+
+/** One provider's card on the usage page: its plan once, and its use on each computer. */
+export type ProviderCard = {
+  readonly providerID: string
+  readonly name: string
+  /** Undefined when no computer's reader knows the provider, so its plan is not reported. */
+  readonly active: boolean | undefined
+  readonly meters: readonly MeterRow[]
+  /** What the provider itself counted for the key, which includes use outside this app; undefined when it doesn't say. */
+  readonly recorded: Tally | undefined
+  readonly total: Tally
+  /** Each computer that used the provider, busiest first. */
+  readonly computers: readonly (Tally & { readonly id: string; readonly name: string })[]
+  readonly models: readonly LocalModelRow[]
+}
+
+/**
+ * A card for every provider that any computer reports a plan for or used over the range, so a new provider or computer
+ * needs no change here. A plan shows once: computers sharing a provider account report the same allowance, so the first
+ * computer that reports it wins. Providers with a reported plan come first, then the busiest.
+ */
+export function providerCards(computers: readonly Computer[]): readonly ProviderCard[] {
   const ids = [
-    ...new Set([
-      ...input.subscriptions.map((item) => item.providerID as string),
-      ...input.histories.map((item) => item.providerID as string),
-      ...input.stats.map((item) => item.model.providerID as string),
-    ]),
+    ...new Set(
+      computers.flatMap((computer) => [
+        ...computer.subscriptions.map((item) => item.providerID),
+        ...computer.histories.map((item) => item.providerID),
+        ...computer.stats.map((item) => item.model.providerID),
+      ]),
+    ),
   ]
+
+  const plans = computers.flatMap((computer) => computer.subscriptions)
 
   return ids
     .map((providerID) => {
-      const subscription = input.subscriptions.find((item) => item.providerID === providerID)
+      const subscription = plans.find((item) => item.providerID === providerID)
+      const history = computers.flatMap((computer) => computer.histories).find((item) => item.providerID === providerID)
+
+      const used = computers.map((computer) => ({
+        id: computer.id,
+        name: computer.name,
+        stats: computer.stats.filter((item) => item.model.providerID === providerID),
+      }))
+
+      const all = used.flatMap((entry) => entry.stats)
+
       // Stats count each variant of a model apart; a card lists the model once.
-      const own = input.stats.filter((item) => item.model.providerID === providerID)
-      const models = [...new Set(own.map((item) => item.model.id as string))]
-        .map((id) => own.filter((item) => item.model.id === id))
-        .map((group) => ({
-          key: `${providerID}\n${group[0]?.model.id}`,
-          model: (group[0]?.model.id ?? "") as string,
-          steps: group.reduce((sum, item) => sum + item.steps, 0),
-          input: group.reduce((sum, item) => sum + item.tokens.input, 0),
-          output: group.reduce((sum, item) => sum + item.tokens.output, 0),
-          cost: group.reduce((sum, item) => sum + item.cost, 0),
+      const models = [...new Set(all.map((item) => item.model.id))]
+        .map((model) => ({
+          key: `${providerID}\n${model}`,
+          model,
+          ...tally(all.filter((item) => item.model.id === model)),
         }))
-        .toSorted((a, b) => b.input + b.output - (a.input + a.output))
+        .toSorted(busiest)
 
       return {
         providerID,
-        name: subscription?.name ?? input.names.get(providerID) ?? providerID,
+        name:
+          subscription?.name ??
+          computers.map((computer) => computer.names.get(providerID)).find((name) => name !== undefined) ??
+          providerID,
         active: subscription?.active,
         meters: subscription ? meterRows([subscription]) : [],
-        recorded: modelRows(input.histories.filter((item) => item.providerID === providerID)),
-        local: {
-          steps: models.reduce((sum, item) => sum + item.steps, 0),
-          input: models.reduce((sum, item) => sum + item.input, 0),
-          output: models.reduce((sum, item) => sum + item.output, 0),
-          cost: models.reduce((sum, item) => sum + item.cost, 0),
-          models,
-        },
+        recorded: history
+          ? history.models.reduce(
+              (sum, item) => ({
+                steps: sum.steps + item.requests,
+                input: sum.input + item.tokens.input,
+                output: sum.output + item.tokens.output,
+                cost: sum.cost + item.cost,
+              }),
+              { steps: 0, input: 0, output: 0, cost: 0 },
+            )
+          : undefined,
+        total: tally(all),
+        computers: used
+          .flatMap((entry) =>
+            entry.stats.length > 0 ? [{ id: entry.id, name: entry.name, ...tally(entry.stats) }] : [],
+          )
+          .toSorted(busiest),
+        models,
       }
     })
-    .toSorted((a, b) => rank(a) - rank(b) || b.local.input + b.local.output - (a.local.input + a.local.output))
+    .toSorted((a, b) => rank(a) - rank(b) || busiest(a.total, b.total))
 
-  // Reporting providers keep the server's order; the rest follow, busiest first.
+  // Reporting providers keep the order the computers list them in; the rest follow.
   function rank(card: { readonly providerID: string }) {
-    const index = input.subscriptions.findIndex((item) => item.providerID === card.providerID)
+    const index = plans.findIndex((item) => item.providerID === card.providerID)
 
-    return index === -1 ? input.subscriptions.length : index
+    return index === -1 ? plans.length : index
   }
+}
+
+function tally(stats: readonly SessionStatsModelUsage[]): Tally {
+  return {
+    steps: stats.reduce((sum, item) => sum + item.steps, 0),
+    input: stats.reduce((sum, item) => sum + item.tokens.input, 0),
+    output: stats.reduce((sum, item) => sum + item.tokens.output, 0),
+    cost: stats.reduce((sum, item) => sum + item.cost, 0),
+  }
+}
+
+function busiest(a: Tally, b: Tally) {
+  return b.input + b.output - (a.input + a.output)
 }

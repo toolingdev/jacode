@@ -1,68 +1,48 @@
-import { createKeyed, createLatest, usePlugin } from "@opencode/plugin/gui"
+import { createKeyed, createLatest, usePlugin, type ServerRef } from "@opencode/plugin/gui"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
 import { createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type definition from "./index"
-import { providerCards, type MeterRow, type ProviderCard } from "./view"
-
-// Each card lists this many models per list, busiest first, so the next provider stays in reach.
-const TOP_MODELS = 5
-
-// How often, and how many times, the page looks again for plans a just-started server hasn't loaded yet.
-const RETRY_MS = 4_000
-const RETRIES = 3
+import { providerCards, type Computer, type MeterRow, type ProviderCard, type Tally } from "./view"
 
 // The range the cards count over, which is also the range providers report their history for.
 const RANGE_MS = 30 * 24 * 60 * 60 * 1_000
 
+// How often, and how many times, the page looks again for plans a just-started server hasn't loaded yet.
+const RETRY_MS = 4_000
+
+const RETRIES = 3
+
 /**
- * Fork feature: every provider on one settings page, one card each. A card holds what the provider's plan reports, what
- * the provider recorded for the key, and what this computer counted itself, so a provider without a usage reader still
- * shows what it was used for.
+ * Fork feature: every provider on one settings page, one card each, across every connected computer. A card holds the
+ * provider's plan once, what each computer used it for, and what the provider itself counted, so a provider without a
+ * usage reader still shows its use.
  */
 export default function UsagePage() {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
-  const i18n = useI18n()
 
-  const refs = createMemo(() => ctx.servers.list().flatMap((id) => ctx.servers.get(id) ?? []))
-  const [picked, setPicked] = createSignal<string>()
-
-  // The picked computer, else the routed chat's, else the app's own: Settings can open without a chat.
-  const server = createMemo(
-    () =>
-      refs().find((ref) => ref.id === picked()) ??
-      ctx.sessions.current()?.server ??
-      refs().find((ref) => ref.builtin) ??
-      refs()[0],
+  // The app's own computer first, then the others in the order the app lists them.
+  const servers = createMemo(() =>
+    ctx.servers
+      .list()
+      .flatMap((id) => ctx.servers.get(id) ?? [])
+      .filter((ref) => ref.connected)
+      .toSorted((a, b) => Number(b.builtin) - Number(a.builtin)),
   )
+
   const [tick, setTick] = createSignal(0)
 
   const usage = createLatest(
-    () => server()?.connected && JSON.stringify([server()?.id, tick()]),
+    () => servers().length > 0 && JSON.stringify([servers().map((ref) => ref.id), tick()]),
     async (_key, signal) => {
-      const current = server()
-      const location = current?.data.location.default()
+      const refs = servers()
+      const results = await Promise.allSettled(refs.map((ref) => read(ref, signal)))
 
-      if (!current || !location) return
-      const client = current.client
-      const [subscriptions, histories, stats] = await Promise.all([
-        client.experimental.usage.subscriptions({ location }, { signal }).then((output) => output.data),
-        client.experimental.usage.history({ location }, { signal }).then(
-          (output) => output.data,
-          () => [],
-        ),
-        client.experimental.session.stats({ from: Date.now() - RANGE_MS, tools: "none" }, { signal }).then(
-          (output) => output.models,
-          () => [],
-        ),
-        current.data.location.provider.sync(location).catch(() => undefined),
-      ])
-      const names = new Map(
-        (current.data.location.provider.list(location) ?? []).map((provider) => [provider.id as string, provider.name]),
-      )
-
-      return providerCards({ subscriptions, histories, stats, names })
+      return {
+        cards: providerCards(results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))),
+        unreachable: refs.filter((_ref, index) => results[index]?.status === "rejected").map((ref) => ref.name),
+      }
     },
   )
 
@@ -71,14 +51,14 @@ export default function UsagePage() {
   const [retries, setRetries] = createSignal(0)
   createKeyed(
     () => {
-      const cards = usage.latest
+      const latest = usage.latest
 
       return (
-        cards &&
+        latest &&
         !usage.loading &&
         retries() < RETRIES &&
-        cards.some((card) => card.active === undefined) &&
-        JSON.stringify([server()?.id, tick()])
+        latest.cards.some((card) => card.active === undefined) &&
+        JSON.stringify([tick()])
       )
     },
     () => {
@@ -86,6 +66,7 @@ export default function UsagePage() {
         setRetries((value) => value + 1)
         setTick((value) => value + 1)
       }, RETRY_MS)
+
       onCleanup(() => clearTimeout(timer))
     },
   )
@@ -95,30 +76,29 @@ export default function UsagePage() {
       title={ctx.t("page.title")}
       description={ctx.t("page.description")}
       actions={
-        <div class="flex items-center gap-2">
-          <Show when={refs().length > 1}>
-            <ui.Select
-              label={ctx.t("page.server")}
-              options={refs().map((ref) => ({ value: ref.id, label: ref.name }))}
-              value={server()?.id}
-              onChange={setPicked}
-            />
-          </Show>
-          <ui.Button
-            variant="neutral"
-            size="small"
-            icon="reset"
-            disabled={usage.loading}
-            onClick={() => setTick((value) => value + 1)}
-          >
-            {ctx.t("page.refresh")}
-          </ui.Button>
-        </div>
+        <ui.Button
+          variant="neutral"
+          size="small"
+          icon="reset"
+          disabled={usage.loading}
+          onClick={() => setTick((value) => value + 1)}
+        >
+          {ctx.t("page.refresh")}
+        </ui.Button>
       }
     >
       <Switch>
-        <Match when={usage.latest && usage.latest.length > 0 && usage.latest}>
-          {(cards) => <For each={cards()}>{(card) => <Card card={card} locale={i18n.locale()} />}</For>}
+        <Match when={usage.latest && usage.latest.cards.length > 0 && usage.latest}>
+          {(latest) => (
+            <>
+              <For each={latest().cards}>{(card) => <Card card={card} />}</For>
+              <Show when={latest().unreachable.length > 0}>
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={ctx.t("page.unreachable")} description={latest().unreachable.join(", ")} />
+                </ui.SettingsSection>
+              </Show>
+            </>
+          )}
         </Match>
         <Match when={usage.error !== undefined}>
           <ui.SettingsSection>
@@ -142,16 +122,51 @@ export default function UsagePage() {
   )
 }
 
-function Card(props: { card: ProviderCard; locale: string }) {
+/** One computer's plans, provider records and 30 days of model calls; a failed history or stats read counts as none. */
+async function read(ref: ServerRef, signal: AbortSignal): Promise<Computer> {
+  const location = ref.data.location.default()
+
+  if (!location) throw new Error(`${ref.name} has no location`)
+  const client = ref.client
+
+  const [subscriptions, histories, stats] = await Promise.all([
+    client.experimental.usage.subscriptions({ location }, { signal }).then((output) => output.data),
+    client.experimental.usage.history({ location }, { signal }).then(
+      (output) => output.data,
+      () => [],
+    ),
+    client.experimental.session.stats({ from: Date.now() - RANGE_MS, tools: "none" }, { signal }).then(
+      (output) => output.models,
+      () => [],
+    ),
+    ref.data.location.provider.sync(location).catch(() => undefined),
+  ])
+
+  return {
+    id: ref.id,
+    name: ref.name,
+    subscriptions,
+    histories,
+    stats,
+    names: new Map((ref.data.location.provider.list(location) ?? []).map((provider) => [provider.id, provider.name])),
+  }
+}
+
+function Card(props: { card: ProviderCard }) {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
+  const i18n = useI18n()
+  const [open, setOpen] = createSignal(false)
+
   const amount = createMemo(
-    () => new Intl.NumberFormat(props.locale, { notation: "compact", maximumFractionDigits: 1 }),
+    () => new Intl.NumberFormat(i18n.locale(), { notation: "compact", maximumFractionDigits: 1 }),
   )
-  const usd = createMemo(() => new Intl.NumberFormat(props.locale, { style: "currency", currency: "USD" }))
+
+  const usd = createMemo(() => new Intl.NumberFormat(i18n.locale(), { style: "currency", currency: "USD" }))
+
   const time = createMemo(
     () =>
-      new Intl.DateTimeFormat(props.locale, {
+      new Intl.DateTimeFormat(i18n.locale(), {
         weekday: "short",
         month: "short",
         day: "numeric",
@@ -160,17 +175,19 @@ function Card(props: { card: ProviderCard; locale: string }) {
       }),
   )
 
-  const calls = (row: { steps: number; input: number; output: number; cost: number }) =>
+  const calls = (row: Tally) =>
     ctx.t("card.calls", {
-      count: row.steps.toLocaleString(props.locale),
+      count: row.steps.toLocaleString(i18n.locale()),
       input: amount().format(row.input),
       output: amount().format(row.output),
     }) + (row.cost > 0 ? ` · ${usd().format(row.cost)}` : "")
 
-  const figure = (row: MeterRow) =>
-    row.unit === "percent"
-      ? `${row.percent}%`
-      : `${(row.unit === "usd" ? usd() : amount()).format(row.used)} / ${(row.unit === "usd" ? usd() : amount()).format(row.limit)} · ${row.percent}%`
+  const figure = (row: MeterRow) => {
+    if (row.unit === "percent") return `${row.percent}%`
+    const format = row.unit === "usd" ? usd() : amount()
+
+    return `${format.format(row.used)} / ${format.format(row.limit)} · ${row.percent}%`
+  }
 
   return (
     <ui.SettingsSection title={props.card.name}>
@@ -187,11 +204,9 @@ function Card(props: { card: ProviderCard; locale: string }) {
           <ui.SettingsRow
             title={ctx.t(`meter.${row.unit}.${row.window}`)}
             description={
-              row.limited ? (
-                <span class="text-v2-state-fg-danger">{ctx.t("limited")}</span>
-              ) : (
-                row.resetsAt !== undefined && ctx.t("resets", { time: time().format(row.resetsAt) })
-              )
+              <Show when={!row.limited} fallback={<span class="text-v2-state-fg-danger">{ctx.t("limited")}</span>}>
+                <Show when={row.resetsAt}>{(at) => ctx.t("resets", { time: time().format(at()) })}</Show>
+              </Show>
             }
           >
             <span class="flex items-center gap-2 tabular-nums text-v2-text-text-base">
@@ -202,31 +217,36 @@ function Card(props: { card: ProviderCard; locale: string }) {
         )}
       </For>
       <ui.SettingsRow
-        title={ctx.t("card.local")}
-        description={props.card.local.steps > 0 ? calls(props.card.local) : ctx.t("card.local.none")}
+        title={ctx.t("card.used")}
+        description={props.card.total.steps > 0 ? calls(props.card.total) : ctx.t("card.used.none")}
       />
-      <For each={props.card.local.models.slice(0, TOP_MODELS)}>
+      <For each={props.card.computers}>
         {(row) => (
           <ui.SettingsRow
-            title={<span class="pl-3 text-v2-text-text-muted">{row.model}</span>}
+            title={<span class="pl-3 text-v2-text-text-muted">{row.name}</span>}
             description={<span class="pl-3">{calls(row)}</span>}
           />
         )}
       </For>
-      <Show when={props.card.recorded.length > 0}>
-        <ui.SettingsRow title={ctx.t("card.recorded")} />
-        <For each={props.card.recorded.slice(0, TOP_MODELS)}>
-          {(row) => (
-            <ui.SettingsRow
-              title={<span class="pl-3 text-v2-text-text-muted">{row.model}</span>}
-              description={
-                <span class="pl-3">
-                  {calls({ steps: row.requests, input: row.input, output: row.output, cost: row.cost })}
-                </span>
-              }
-            />
-          )}
-        </For>
+      <Show when={props.card.recorded}>
+        {(recorded) => <ui.SettingsRow title={ctx.t("card.recorded")} description={calls(recorded())} />}
+      </Show>
+      <Show when={props.card.models.length > 0}>
+        <ui.SettingsRow title={ctx.t("card.models", { count: props.card.models.length })}>
+          <ui.Button variant="ghost" size="small" onClick={() => setOpen((value) => !value)}>
+            {open() ? ctx.t("card.models.hide") : ctx.t("card.models.show")}
+          </ui.Button>
+        </ui.SettingsRow>
+        <Show when={open()}>
+          <For each={props.card.models}>
+            {(row) => (
+              <ui.SettingsRow
+                title={<span class="pl-3 text-v2-text-text-muted">{row.model}</span>}
+                description={<span class="pl-3">{calls(row)}</span>}
+              />
+            )}
+          </For>
+        </Show>
       </Show>
     </ui.SettingsSection>
   )

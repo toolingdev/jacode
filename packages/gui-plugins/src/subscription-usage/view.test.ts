@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { UsageSubscriptionHistory, UsageSubscriptionInfo } from "@opencode/client/promise"
-import { headline, meterRows, modelRows, providerCards } from "./view"
+import { headline, meterRows, modelRows, providerCards, type Computer } from "./view"
 
 const nanogpt: UsageSubscriptionInfo[] = [
   {
@@ -112,25 +112,64 @@ describe("provider cards", () => {
     cost: 0,
   })
 
-  test("gives every reporting or used provider a card, reporting ones first, and sums this app's calls", () => {
-    const cards = providerCards({
-      subscriptions: nanogpt,
-      histories: [],
-      stats: [
-        model("opencode-go", "deepseek-v4-pro", 500, 3),
-        model("opencode-go", "kimi-k3", 900),
-        model("zai", "glm", 50),
-      ],
-      names: new Map([["opencode-go", "OpenCode Go"]]),
-    })
+  const computer = (id: string, rest: Partial<Computer>): Computer => ({
+    id,
+    name: `Name of ${id}`,
+    subscriptions: [],
+    histories: [],
+    stats: [],
+    names: new Map(),
+    ...rest,
+  })
+
+  test("shows a shared plan once, splits use by computer, and lists each model once", () => {
+    const cards = providerCards([
+      computer("mac", {
+        subscriptions: nanogpt,
+        stats: [model("opencode-go", "deepseek-v4-pro", 300, 2), model("opencode-go", "deepseek-v4-pro", 200)],
+        names: new Map([["opencode-go", "OpenCode Go"]]),
+      }),
+      computer("worker", {
+        subscriptions: nanogpt,
+        stats: [model("opencode-go", "kimi-k3", 900), model("zai", "glm", 50)],
+      }),
+    ])
 
     expect(
-      cards.map((card) => [card.name, card.active, card.meters.length, card.local.steps, card.local.input]),
+      cards.map((card) => [card.name, card.active, card.meters.length, card.total.steps, card.total.input]),
     ).toEqual([
       ["NanoGPT Subscription", true, 2, 0, 0],
       ["OpenCode Go", undefined, 0, 4, 1400],
       ["zai", undefined, 0, 1, 50],
     ])
-    expect(cards[1]?.local.models.map((row) => row.model)).toEqual(["kimi-k3", "deepseek-v4-pro"])
+    expect(cards[1]?.computers.map((row) => [row.id, row.steps])).toEqual([
+      ["worker", 1],
+      ["mac", 3],
+    ])
+    expect(cards[1]?.models.map((row) => [row.model, row.steps])).toEqual([
+      ["kimi-k3", 1],
+      ["deepseek-v4-pro", 3],
+    ])
+  })
+
+  test("sums what the provider counted for the key", () => {
+    const cards = providerCards([
+      computer("mac", {
+        histories: [
+          {
+            providerID: "nanogpt-sub",
+            name: "NanoGPT",
+            from: "2026-11-05",
+            to: "2026-12-04",
+            models: [
+              { model: "a", requests: 3, tokens: { input: 100, output: 5 }, cost: 0 },
+              { model: "b", requests: 2, tokens: { input: 50, output: 5 }, cost: 0.5 },
+            ],
+          },
+        ],
+      }),
+    ])
+
+    expect(cards[0]?.recorded).toEqual({ steps: 5, input: 150, output: 10, cost: 0.5 })
   })
 })

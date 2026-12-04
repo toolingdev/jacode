@@ -61,16 +61,19 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
   const usd = createMemo(() => new Intl.NumberFormat(i18n.locale(), { style: "currency", currency: "USD" }))
 
   const rows = createMemo(() => meterRows(usage.latest ?? []))
+
   // The chat's provider: its pinned model's, else the one Auto last answered with.
   const provider = createMemo(() => {
     const id = props.session.id
     const pinned = id ? props.session.server.data.session.get(id)?.model : undefined
+
     const last = id
       ? props.session.server.data.session.message.list(id).findLast((item) => item.type === "assistant")
       : undefined
 
     return pinned?.providerID ?? (last?.type === "assistant" ? last.model.providerID : undefined)
   })
+
   const inactive = createMemo(() => (usage.latest ?? []).filter((subscription) => !subscription.active))
 
   const amount = createMemo(
@@ -169,6 +172,8 @@ function SubscriptionUsage(props: { session: MountedSession; active: boolean; co
                   </Match>
                 </Switch>
               </div>
+              <Menu.Separator />
+              <Menu.Item onSelect={() => ctx.layout.settings("usage")}>{ctx.t("open")}</Menu.Item>
             </Menu.Content>
           </Menu.Portal>
         </Menu>

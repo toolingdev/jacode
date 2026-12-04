@@ -6,6 +6,8 @@ export default {
   "usage.cost": "Cost",
   "usage.view": "View context usage",
   "usage.toggle": "Toggle chat context",
+  "usage.provider": "{{name}} · {{count}} calls · {{cost}}",
+  "usage.helpers": "Total includes helper chats",
   "rawMessages.title": "Raw messages",
   "export.session": "Export chat",
   "stats.session": "Chat",
