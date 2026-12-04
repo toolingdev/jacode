@@ -543,15 +543,19 @@ export const Plugin = define({
         }
 
         // Every chat, Auto or not: a provider that refuses as a whole, out of allowance or credits, hands the prompt
-        // to a backup model at once instead of retrying the same refusal.
-        if (kind !== "provider") return
-        const tried = backups.get(event.sessionID)?.tried ?? new Set([failed])
+        // to a backup model at once instead of retrying the same refusal. A backup that itself fails, provider or
+        // model, hands on to the next backup, since the usual model is still out.
+        const held = backups.get(event.sessionID)
+        const onBackup = held !== undefined && `${held.ref.providerID}/${held.ref.id}` === failed
+
+        if (kind !== "provider" && !(kind === "model" && onBackup)) return
+        const tried = held?.tried ?? new Set([failed])
 
         if (tried.size > MAX_SWITCHES) return
         const out = yield* spent()
         const next = yield* backupFor({
           from: event.model,
-          avoid: new Set([...out.keys(), event.model.providerID]),
+          avoid: new Set([...out.keys(), ...(kind === "provider" ? [event.model.providerID] : [])]),
           tried,
           image: images.get(event.sessionID) ?? false,
         })

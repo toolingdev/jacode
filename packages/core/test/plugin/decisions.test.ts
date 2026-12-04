@@ -218,6 +218,12 @@ test("only errors another model could get past move the prompt", () => {
   expect(DecisionsPlugin.switchable({ type: "provider.quota", message: "" })).toBe("provider")
   expect(DecisionsPlugin.switchable({ type: "provider.invalid-request", message: "model_not_found" })).toBe("model")
   expect(DecisionsPlugin.switchable({ type: "provider.invalid-request", message: "messages too long" })).toBeUndefined()
+  expect(
+    DecisionsPlugin.switchable({
+      type: "provider.invalid-request",
+      message: "[400001] The request is invalid: the upstream model service rejected the request.",
+    }),
+  ).toBe("model")
   expect(DecisionsPlugin.switchable({ type: "provider.content-filter", message: "" })).toBeUndefined()
   expect(DecisionsPlugin.switchable({ type: "provider.transport", message: "" })).toBeUndefined()
 })
