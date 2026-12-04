@@ -92,6 +92,16 @@ shows the switch, and the next prompt goes back to Auto's usual pick. Helpers of
 list empty a refusal stays as it is. Some providers' terms do not allow sending a declined request elsewhere; check
 before listing models for them.
 
+**When an allowance runs out.** If a provider's usage meter is at its limit, or the provider answers that a daily,
+weekly or included allowance is used up, the prompt moves to a backup model instead of waiting for the reset. This
+applies to every chat, including one on a model you picked yourself. Backups come from Settings › Models › Auto › When
+an allowance runs out, in order, then (unless "Then use free models" is off) free models, strongest first. Backups
+skip the spent provider, models without tools, and models that can't read the prompt's images. The chat says which
+model took over; the next prompt tries the usual model again.
+
+**Auto as the default.** `experimental.decisions.auto` (`{ "scope": "all", "models": [...] }`) makes Auto the
+default for prompts that name no model choice, such as `opencode run` and scheduled runs on a worker.
+
 Config: `experimental.decisions`.
 
 ```jsonc
