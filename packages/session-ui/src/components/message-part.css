@@ -279,10 +279,18 @@
     gap: 8px;
     width: 100%;
 
-    /* The meta line shows and hides at once, together with the chevron. */
+    /* The meta line shows and hides at once, together with the chevron. Fork feature: the sent time stays, so the
+       line hides its parts through --user-meta-shown instead of fading as a whole. */
     @media (hover: hover) {
-      opacity: 0;
+      --user-meta-shown: 0;
       pointer-events: none;
+    }
+
+    [data-slot="user-message-meta-label"],
+    [data-slot="user-message-time-separator"],
+    [data-slot="user-message-meta"] > [data-slot="user-message-transition"],
+    [data-slot="user-message-menu"] {
+      opacity: var(--user-meta-shown, 1);
     }
 
     [data-component="tooltip-v2-trigger"] {
@@ -326,6 +334,16 @@
 
   [data-slot="user-message-meta-separator"] {
     flex: none;
+  }
+
+  [data-slot="user-message-time"],
+  [data-slot="user-message-time-separator"] {
+    flex: none;
+  }
+
+  /* A folded run's earlier bubbles have no meta line, so no time either. */
+  &[data-run-meta-hidden] [data-slot="user-message-time"] {
+    visibility: hidden;
   }
 
   [data-slot="user-message-meta-wrap"],
@@ -420,18 +438,21 @@
   &:has([data-slot="user-message-body"]:hover) [data-slot="user-message-meta-tail"],
   &:has([data-slot="user-message-copy-wrapper"] button):hover [data-slot="user-message-meta-tail"],
   &:has(:focus-visible) [data-slot="user-message-meta-tail"] {
+    --user-meta-shown: 1;
     opacity: 1;
     pointer-events: auto;
   }
 
   /* A run's last message carries the whole run's agent and model, so hovering anywhere in the run shows it. */
   &[data-run-hovered] [data-slot="user-message-copy-wrapper"] {
+    --user-meta-shown: 1;
     opacity: 1;
     pointer-events: auto;
   }
 
   /* A pending steer keeps its Pending label in view. */
   &[data-pending] [data-slot="user-message-copy-wrapper"] {
+    --user-meta-shown: 1;
     opacity: 1;
     pointer-events: auto;
   }
@@ -645,6 +666,20 @@
     flex: none;
   }
 
+  /* Fork feature: when the reply finished, shown at rest while the copy button and meta wait for hover. */
+  [data-slot="text-part-time"] {
+    flex: none;
+    margin-inline-end: 4px;
+    font-family: var(--v2-font-family-sans);
+    font-size: 12px;
+    font-weight: 440;
+    line-height: 18px;
+    letter-spacing: 0.05px;
+    color: var(--v2-text-text-faint);
+    cursor: default;
+    user-select: none;
+  }
+
   [data-slot="text-part-copy-wrapper"][data-interrupted] {
     width: 100%;
     justify-content: flex-end;
@@ -656,7 +691,7 @@
 
   @media (hover: hover) {
     &:not(:hover, :focus-within) {
-      [data-slot="text-part-copy-wrapper"]:not([data-keep-copy-visible]),
+      [data-slot="text-part-copy-wrapper"]:not([data-keep-copy-visible]) > :not([data-slot="text-part-time"]),
       [data-slot="text-part-copy-wrapper"][data-keep-copy-visible] [data-slot="text-part-meta"] {
         opacity: 0;
         pointer-events: none;

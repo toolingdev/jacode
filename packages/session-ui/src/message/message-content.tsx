@@ -217,6 +217,51 @@ export function PacedMarkdown(props: { text: string; cacheKey: string; streaming
   )
 }
 
+/**
+ * When a message was sent: Today and Yesterday by name, then the date this year, then the date with its year. Fork
+ * feature: `compact` drops "Today" for the stamp every message shows, where a bare time reads as today.
+ */
+function sentLabel(at: number, locale: string, compact: boolean) {
+  const created = new Date(at)
+  const now = new Date()
+  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const days = Math.round((midnight(now) - midnight(created)) / 86_400_000)
+  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(created)
+
+  if (days === 0 && compact) return time
+
+  if (days === 0 || days === 1) {
+    const day = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-days, "day")
+
+    return `${day[0]?.toLocaleUpperCase(locale)}${day.slice(1)}, ${time}`
+  }
+
+  if (created.getFullYear() === now.getFullYear())
+    return new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(created)
+
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(created)
+}
+
+/** Fork feature: the time every message shows; hovering it gives the full date. */
+function SentTime(props: { at: number; slot: string }) {
+  const i18n = useI18n()
+
+  return (
+    <time
+      data-slot={props.slot}
+      dateTime={new Date(props.at).toISOString()}
+      title={new Intl.DateTimeFormat(i18n.locale(), { dateStyle: "full", timeStyle: "short" }).format(props.at)}
+    >
+      {sentLabel(props.at, i18n.locale(), true)}
+    </time>
+  )
+}
+
 export function CurrentUserMessageDisplay(props: {
   sessionID: string
   message: SessionMessageUser
@@ -281,29 +326,7 @@ export function CurrentUserMessageDisplay(props: {
 
   // The menu names the day relatively: Today and Yesterday, then the date this year, then the date with its year.
   // A plain function, not a memo, so each menu open compares against the current day.
-  const sent = () => {
-    const created = new Date(props.message.time.created)
-    const now = new Date()
-    const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-    const days = Math.round((midnight(now) - midnight(created)) / 86_400_000)
-    const time = new Intl.DateTimeFormat(i18n.locale(), { timeStyle: "short" }).format(created)
-
-    if (days === 0 || days === 1) {
-      const day = new Intl.RelativeTimeFormat(i18n.locale(), { numeric: "auto" }).format(-days, "day")
-
-      return `${day[0]?.toLocaleUpperCase(i18n.locale())}${day.slice(1)}, ${time}`
-    }
-
-    if (created.getFullYear() === now.getFullYear())
-      return new Intl.DateTimeFormat(i18n.locale(), {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      }).format(created)
-
-    return new Intl.DateTimeFormat(i18n.locale(), { dateStyle: "medium", timeStyle: "short" }).format(created)
-  }
+  const sent = () => sentLabel(props.message.time.created, i18n.locale(), false)
 
   // A waiting steer reads agent · model · Pending; mobile shows the agent and model in the composer instead.
   const metaLabels = createMemo(() => (mobile() ? [] : [...agentItems(), ...modelItems(data, props.model)]))
@@ -605,11 +628,7 @@ export function CurrentUserMessageDisplay(props: {
               </Tooltip>
             </div>
           </Show>
-          <div
-            data-slot="user-message-text"
-            dir="auto"
-            onCopy={copySessionReferences}
-          >
+          <div data-slot="user-message-text" dir="auto" onCopy={copySessionReferences}>
             <Show when={props.fold} fallback={renderBody()}>
               <UserMessageFold
                 id={`${props.message.id}-text`}
@@ -643,6 +662,14 @@ export function CurrentUserMessageDisplay(props: {
                 </Show>
                 <span data-slot="user-message-pending">{i18n.t("ui.message.pending")}</span>
               </UserMessageTransition>
+              <Show when={!waiting()}>
+                <Show when={metaLabels().length > 0}>
+                  <span data-slot="user-message-time-separator" aria-hidden="true">
+                    {"\u00B7"}
+                  </span>
+                </Show>
+                <SentTime at={props.message.time.created} slot="user-message-time" />
+              </Show>
             </span>
           </span>
           <Show when={!bubble()}>{renderMenu()}</Show>
@@ -1166,6 +1193,7 @@ export function AssistantTextContent(props: {
         data-keep-copy-visible={props.keepCopyVisible ? "" : undefined}
         data-interrupted={interrupted() ? "" : undefined}
       >
+        <SentTime at={props.message.time.completed ?? props.message.time.created} slot="text-part-time" />
         <MessageActionButton
           copied={copy.copied()}
           size="small"
