@@ -61,6 +61,12 @@ import {
 
 const fallbackItemSize = 60
 
+// Fork fix: on a touch screen, a one-step jump to the top from at least this far down that the timeline did not aim at
+// is iOS Safari's own snap (see `reportOffset`). Momentum moves well under this per scroll event.
+const SNAP_DISTANCE = 300
+
+const SNAP_WRITE_WINDOW = 150
+
 const pendingMarkdown = '[data-component="markdown"]:not([data-markdown-ready])'
 
 const upwardKeys = new Set(["up", "page-up", "home"])
@@ -280,6 +286,11 @@ export function createTimelineVirtualizer(input: Input) {
     },
   )
   let scrollTop = 0
+  // Fork fix: the last native offset the timeline saw, and when it last aimed a write at the top, to tell a snap iOS
+  // made on its own from a scroll the timeline asked for.
+  let lastNativeOffset = 0
+  let lastTopWrite = 0
+  const coarsePointer = window.matchMedia("(pointer: coarse)")
   // Reused for every scroll: the transition only reads it, so a scroll allocates nothing.
   const scrollEvent = { type: "scroll" as const, scrollTop: 0, previousTop: 0, maxScroll: 0, previousMaxScroll: 0 }
   const intentEvent = { type: "scroll.intent" as const, upward: false, overflow: false }
@@ -319,8 +330,33 @@ export function createTimelineVirtualizer(input: Input) {
     observeElementOffset: (instance, callback) => {
       reportOffset = (offset, scrolling) => {
         if (!active()) return
+        // Fork fix: iOS Safari sometimes snaps the timeline to the top in one step when a row resizes during or just
+        // after a drag or momentum, with no script write behind it. Scrolling moves through every offset between, and a
+        // scroll-to-top tap animates, so a single step from far down to the top that the timeline did not aim at is
+        // that snap: put the view back where it was.
+        const follow = input.follow.peek()
+        const snapRoot = listRoot()
+
+        const snapped =
+          offset <= 1 &&
+          lastNativeOffset >= SNAP_DISTANCE &&
+          coarsePointer.matches &&
+          !("gesture" in follow && follow.gesture === "pointer") &&
+          performance.now() - lastTopWrite > SNAP_WRITE_WINDOW
+
+        const previous = lastNativeOffset
+        lastNativeOffset = snapped ? previous : offset
+
+        if (snapped && snapRoot) {
+          snapRoot.style.overflowY = "hidden"
+          snapRoot.scrollTop = previous
+          requestAnimationFrame(() => snapRoot.style.removeProperty("overflow-y"))
+
+          return
+        }
         // Rows and the sizer use the opposite translation while native touch
         // scrolling keeps its own offset. Range selection uses the logical offset.
+
         batch(() => {
           const logicalOffset = offset + rendering.scrollAdjustment
           callback(rendering.scrollAdjustment ? Math.max(0, logicalOffset) : offset, scrolling)
@@ -389,6 +425,8 @@ export function createTimelineVirtualizer(input: Input) {
 
       const write = () => {
         if (virtualContent) virtualContent.style.height = `${instance.getTotalSize()}px`
+
+        if (offset <= 1) lastTopWrite = performance.now()
         elementScroll(offset, options, instance)
       }
 
@@ -650,6 +688,8 @@ export function createTimelineVirtualizer(input: Input) {
       if (virtualContent) virtualContent.style.height = `${virtualizer.getTotalSize()}px`
 
       if (halt) root.style.overflowY = "hidden"
+
+      if (root.scrollTop + adjustment <= 1) lastTopWrite = performance.now()
       elementScroll(Math.max(0, root.scrollTop + adjustment), {}, virtualizer)
     })
 
