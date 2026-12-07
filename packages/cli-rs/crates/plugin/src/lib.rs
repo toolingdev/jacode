@@ -4,32 +4,47 @@ mod activation;
 pub mod behave;
 pub mod canvas;
 pub mod claim;
+#[cfg(script)]
+pub mod client;
 pub mod contain;
+#[cfg(script)]
+pub(crate) mod current;
 pub mod facts;
 pub mod image;
 pub mod interact;
 pub mod limits;
 mod list;
 pub mod loader;
-#[cfg(luau)]
-pub mod luau;
 pub mod mailbox;
 pub mod node;
 #[cfg(feature = "ts")]
 pub mod pipe;
-// A build with `luau` and without `ts` has no JS host: the Luau carrier walks its plugin directories with the pipe's
-// tree walker alone, of which what only the JS host calls goes unused.
-#[cfg(all(luau, not(feature = "ts")))]
+// A build with the script carrier and without `ts` has no JS host: it walks plugin directories with the pipe's tree
+// walker alone, of which what only the JS host calls goes unused.
+#[cfg(all(script, not(feature = "ts")))]
 pub mod pipe {
     #[allow(dead_code)]
     pub(crate) mod tree;
 }
 pub mod reconcile;
+#[cfg(script)]
+pub(crate) mod report;
 mod route;
 pub mod schedule;
+#[cfg(script)]
+pub mod script;
 pub mod slot;
+pub mod source;
+
+/// Generated TypeScript declarations for `opencode:plugin` (`script/gen/plugin-types-ts.ts`).
+pub const SCRIPT_TYPES: &str = include_str!("script/opencode-plugin.d.ts");
+/// Psychoscript's ambient global library, used with `noLib: true`.
+#[cfg(script)]
+pub const SCRIPT_GLOBALS: &str = psychoscript::GLOBALS_DTS;
 pub mod storage;
 pub mod surface;
+#[cfg(all(test, script))]
+pub(crate) mod twin;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -47,8 +62,8 @@ use opentui::keymap::{Condition, Disposer};
 use opentui::prelude::*;
 use opentui::widget::CodeBlock;
 
-/// Whether a switch such as `OPENCODE_PLUGIN_JS` or `OPENCODE_PLUGIN_LUAU`, as `value`, turns its plugins off: `0`,
-/// `false` or `off`, in any case. Unset, empty or anything else leaves them on.
+/// Whether a switch such as `OPENCODE_PLUGIN_JS` or `OPENCODE_PLUGIN_SCRIPT`, as `value`,
+/// turns its plugins off: `0`, `false` or `off`, in any case. Unset, empty or anything else leaves them on.
 pub fn turned_off(value: Option<&std::ffi::OsStr>) -> bool {
     value.and_then(|value| value.to_str()).is_some_and(|value| {
         let value = value.trim();
@@ -226,6 +241,13 @@ pub trait Host: 'static {
         let theme = self.theme();
         f(&node::Reader::new(&theme, self.theme_mode()));
     }
+    /// [`Host::read`] for a call of the built-in plugin `built_in`, in process; `None` for any other plugin, an
+    /// external one of a built-in's ID included. The host may answer a built-in reads it answers no other plugin. By
+    /// default the same reads.
+    fn read_by(&self, built_in: Option<&str>, f: &mut dyn FnMut(&dyn abi::Read)) {
+        let _ = built_in;
+        self.read(f);
+    }
     /// Calls `push` with what changes outside change batches, the host's own state (`local`) and the terminal size
     /// (`size`), until the disposer is dropped.
     fn watch(&self, _push: Rc<dyn Fn(&abi::Changed)>) -> Option<Disposer> {
@@ -375,7 +397,7 @@ impl Definition {
     }
 
     /// Marks an external plugin loaded from `target`; `error` reports its failure while it is active.
-    #[cfg_attr(not(any(feature = "ts", feature = "luau")), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ts", script)), allow(dead_code))]
     pub(crate) fn external(mut self, target: impl Into<String>, error: ErrorFn) -> Self {
         self.target = Some(target.into());
         self.error = Some(error);
@@ -383,7 +405,7 @@ impl Definition {
     }
 
     /// Names the build of an external plugin.
-    #[cfg_attr(not(any(feature = "ts", feature = "luau")), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ts", script)), allow(dead_code))]
     pub(crate) fn digest(mut self, digest: u64) -> Self {
         self.digest = Some(format!("{digest:016x}"));
         self
@@ -420,11 +442,11 @@ fn in_process(plugin: abi::Plugin) -> Definition {
 }
 
 /// What a linked plugin's setup is given beside the registration: the limits of the budget, for a carrier that
-/// enforces them itself (Luau's interrupt).
+/// enforces them itself (the script VM's slice budget).
 pub(crate) type LinkedSetup = Rc<dyn Fn(&mut abi::Setup<'_>, contain::Limits) -> Result<(), String>>;
 
 /// A plugin whose closures run in process on the built-ins' [`Scope`]: a built-in, or an `external` plugin whose
-/// carrier is in process too (Luau), which an overrun fails as it fails a library.
+/// carrier is in process too (script), which an overrun fails as it fails a library.
 pub(crate) fn linked(id: impl Into<String>, run: LinkedSetup, external: bool) -> Definition {
     // The failure of the running activation: a call that panicked.
     let failure: Rc<RefCell<Option<String>>> = Rc::default();
@@ -530,9 +552,10 @@ pub(crate) fn linked(id: impl Into<String>, run: LinkedSetup, external: bool) ->
             let draws = api.fence_draws().iter().rev().find(|(lang, _)| lang == language).map(|(_, d)| d.clone());
             let (render, scope, fences) = (render.clone(), scope.clone(), node::Fences::new(gone.clone()));
             let render: CodeBlockRender = Rc::new(move |block, theme| {
-                let host = scope.host.upgrade()?;
-                fences.render(block, theme, |fence| {
-                    scope.call("render-fence", &*host, |read| render(read, &fence)).unwrap_or(abi::Fenced::Code)
+                let (render, scope) = (render.clone(), scope.clone());
+                fences.render(block, theme, move |fence| {
+                    let Some(host) = scope.host.upgrade() else { return abi::Fenced::Code };
+                    scope.call("render-fence", &*host, |read| render(read, fence)).unwrap_or(abi::Fenced::Code)
                 })
             });
             setup.registration.code_blocks.push((language.clone(), render, draws));
@@ -808,7 +831,7 @@ struct Scope {
     slot: contain::Slot,
     /// What its calls hold of the input.
     owners: Rc<Owners>,
-    /// An external plugin on an in-process carrier (Luau): an overrun fails it, as it fails a library; a built-in's is
+    /// An external plugin on an in-process carrier (script): an overrun fails it, as it fails a library; a built-in's is
     /// a host bug.
     external: bool,
 }
@@ -1193,7 +1216,7 @@ impl Scope {
             log::error!("plugin {}: {export} took {took} ms, a host bug in a built-in", self.id);
         }
         let error = match out {
-            // An external carrier's failure is its own report, which names the plugin and where in it (a Luau error).
+            // An external carrier's failure is its own report, which names the plugin and where in it (a script error).
             Some(Err(panic)) if self.external => Some(panic.to_string()),
             Some(Err(panic)) => Some(format!("{export} panicked: {panic}")),
             // A call that returned late did return: what it asked for happens, then it fails.
@@ -1221,7 +1244,7 @@ impl Scope {
         let staged = self.call.borrow().as_ref().map(|call| call.staged.clone()).unwrap_or_default();
         let outer = self.call.replace(Some(Call { staged, ..Call::default() }));
         let (mut f, mut out) = (Some(f), None);
-        host.read(&mut |read| {
+        host.read_by((!self.external).then_some(self.id.as_str()), &mut |read| {
             if let Some(f) = f.take() {
                 out = Some(contain::catch(|| f(&Scoped { read, host, scope: self })));
             }
@@ -2471,9 +2494,15 @@ pub const SKIPPED_JS_OFF: &str = "TypeScript TUI plugins run on the JS host, whi
 /// Why a TypeScript plugin is not loaded in a build without the `ts` feature, which has no JS host at all (ts-feature).
 pub const SKIPPED_NO_TS: &str =
     "this build of opencode-native has no TypeScript plugin support (built without the ts feature)";
-/// Why a Luau plugin is not loaded in a build without the `luau` feature.
+/// Why a Luau plugin directory is not loaded: Luau was removed.
 pub const SKIPPED_NO_LUAU: &str =
-    "this build of opencode-native has no Luau plugin support (built without the luau feature)";
+    "Luau plugins are gone: port it to a script plugin (https://opencode.ai/docs/plugins)";
+/// Why a script plugin is not loaded in a build without the `script` feature.
+pub const SKIPPED_NO_SCRIPT: &str =
+    "this build of opencode-native has no script plugin support (built without the script feature)";
+/// Why a script plugin is not loaded when `OPENCODE_PLUGIN_SCRIPT` turns script plugins off.
+pub const SKIPPED_SCRIPT_OFF: &str =
+    "script plugins are turned off by OPENCODE_PLUGIN_SCRIPT: unset it to turn them back on";
 /// Why a TypeScript plugin is not loaded when no JS host runs: [`SKIPPED_JS_OFF`], or [`SKIPPED_NO_TS`] in a build without
 /// the `ts` feature, which has none to turn on.
 pub const SKIPPED_OFF: &str = if cfg!(feature = "ts") { SKIPPED_JS_OFF } else { SKIPPED_NO_TS };

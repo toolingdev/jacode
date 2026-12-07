@@ -633,16 +633,24 @@ export const Pairing = Ipc.define({
 })
 ```
 
-2. **Write the definition.** Pairing declares its copy and the icon of its settings page: its Ipc is provided at runtime, and its state lives in main.
+2. **Write the definition.** Pairing declares its copy, the icon of its settings page, and a global store for the address the user chose to pair through: its Ipc is provided at runtime, and its other state lives in main.
 
 <!-- source: src/pairing/index.ts -->
 
 ```ts
-import { Plugin } from "@opencode/plugin/gui"
+import { Schema } from "effect"
+import { Plugin, Store } from "@opencode/plugin/gui"
 import en from "./i18n/en"
 import pair from "./icons/pair.svg?raw"
 
-export default Plugin.define({ icons: { pair }, i18n: { en } })
+export default Plugin.define({
+  stores: {
+    // The HTTPS address the user chose for pairing in place of remote access; null pairs through remote access.
+    address: Store.global(Schema.Struct({ url: Schema.NullOr(Schema.String) }), { url: null }),
+  },
+  icons: { pair },
+  i18n: { en },
+})
 ```
 
 3. **Provide it from main.** Whether main keeps the display awake is a main store, read synchronously and imported once from the key the desktop kept it under before; a built-in names that older home through `builtinMainContext`. Remote access runs `opencode service` through `ctx.cli`, one command at a time through the machine in `main-machine.ts`, with the same `createDispatch` loop as the settings page: a read stops when its caller goes away, a change goes on when the window closes, and every command has a timeout, so a hung one never holds the queue. `ctx.onCleanup` disposes the machine, which releases the blocker.
@@ -816,7 +824,7 @@ const setup: Plugin.MainSetup = (ctx) => {
 export default setup
 ```
 
-4. **Write the window entry.** Pairing exists only on desktop, so setup returns at once on the web. Its settings sit as a section on the Workers page (`page: "servers"`); they are heavy, so they load behind `lazy()` and compiles while the app idles; its search entries are indexed without mounting it. Its nav icon is pairing's own, by its name in `ctx.icons`. The page receives the desktop's own server, found through `ctx.servers` by `builtin`, every other listed server as a worker a device can pair with directly, and `ctx.use(Pairing)`. A QR button in a worker chat's header, and a command, pair a device with the worker that chat runs on. The search entries for remote access and the display setting, like the settings themselves, exist only while main answers (see `main` under [Live and failure handling](#live-and-failure-handling)).
+4. **Write the window entry.** Pairing exists only on desktop, so setup returns at once on the web. Its settings sit as a section on the Workers page (`page: "servers"`); they are heavy, so they load behind `lazy()` and compiles while the app idles; its search entries are indexed without mounting it. Its nav icon is pairing's own, by its name in `ctx.icons`. The page receives the desktop's own server, found through `ctx.servers` by `builtin`, `ctx.use(Pairing)`, the stored pairing address, and every other listed server as a worker a device can pair with directly. A QR button in a worker chat's header, and a command, pair a device with the worker that chat runs on. The search entries for remote access and the display setting, like the settings themselves, exist only while main answers (see `main` under [Live and failure handling](#live-and-failure-handling)).
 
 <!-- source: src/pairing/renderer.tsx -->
 
@@ -835,6 +843,15 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const sessions = ctx.sessions
   const dialogs = ctx.dialogs
   const Page = lazy(() => import("./page"))
+  const stored = ctx.stores.address
+
+  const address = {
+    get value() {
+      return stored.value.url ?? undefined
+    },
+    set: (url: string | undefined) => stored.set({ url: url ?? null }),
+  }
+
   // Settings rows are small; load them while idle so settings opens without a blank row.
   onCleanup(onIdle(() => void Page.preload()))
 
@@ -884,7 +901,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     },
     render: () => (
       <Suspense>
-        <Page server={local} pairing={pairing} workers={workers} />
+        <Page server={local} pairing={pairing} address={address} workers={workers} />
       </Suspense>
     ),
   })

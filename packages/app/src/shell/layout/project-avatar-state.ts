@@ -71,7 +71,7 @@ export function sessionRequests(ctx: ServerCtx, sessionId: string, root: boolean
 
   return {
     permission: sessionPermissionRequest(sessions, data.session.permission.list, sessionId, (item) =>
-      needsUser(ctx.autoApprove.state(item.id), autoApprove),
+      needsUser(ctx.autoApprove.state(item.id), autoApprove && item.metadata?.required !== true),
     ),
     form: sessionFormRequest(sessions, data.session.form.list, sessionId),
   }
@@ -129,7 +129,7 @@ export function useWindowTabActivity(): Accessor<WindowTabActivity> {
   const settings = useSettings()
 
   return createMemo(() =>
-    tabs.store
+    tabs.visible
       .filter((tab) => tab.type === "session")
       .reduce<WindowTabActivity>(
         (summary, tab) => {

@@ -107,7 +107,7 @@ export const Plugin = {
           description: "List this project's automations with their status and next run, and the current time.",
           input: Schema.Struct({}),
           output: ListOutput,
-          options: { namespace: "automation", codemode: true, pinned: true },
+          options: { namespace: "automation", codemode: { idempotent: true }, pinned: true },
           execute: (_, context) =>
             Effect.gen(function* () {
               const session = yield* caller(context.sessionID)

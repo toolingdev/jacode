@@ -121,9 +121,14 @@ export class Info extends Schema.Class<Info>("Config.Info")({
 }) {}
 
 export const Patch = Schema.Struct({
-  shell: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  shell: Schema.NullOr(Schema.String).pipe(optional),
+  agents: Schema.Struct({
+    title: Schema.Struct({
+      model: Schema.NullOr(ConfigModel.Short).pipe(optional),
+    }).pipe(optional),
+  }).pipe(optional),
   // Fork feature: whether chats on this Mac may use its screen (`experimental.computer_use`); null removes the choice.
-  computer: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  computer: Schema.NullOr(Schema.Boolean).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

@@ -35,7 +35,6 @@ export default {
   "copy.error": "Could not copy pairing details. Try again.",
   error: "Could not update pairing details. Try again.",
   expires: "Expires in {{time}}",
-  refresh: "Refresh code",
   "access.title": "Ways in",
   "access.description":
     "How other devices reach JaCode on this computer. Pairing hands out the working addresses in this order, so a device tries the first and falls back to the next.",
@@ -70,4 +69,11 @@ export default {
   "method.custom": "Your own address",
   "method.custom.about":
     "An address you run yourself, such as a WireGuard address or a reverse proxy. JaCode hands it out and checks that it answers.",
+  refresh: "Refresh",
+  edit: "Edit",
+  "address.label": "Pairing address",
+  "address.placeholder": "https://computer.example.com",
+  "address.invalid": "Enter an HTTPS address without a user name, password, query, or fragment.",
+  "address.save": "Save",
+  "address.use": "Use an address",
 }

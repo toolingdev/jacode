@@ -20,7 +20,7 @@ export function HomeProjects(props: {
     <HomeProjectsView
       dropdown={props.dropdown}
       scope={props.scope}
-      serverScope={settings.appearance.navigationPrototype()}
+      serverScope={settings.appearance.homeSearch()}
       language={props.projects.copy.language}
       servers={props.projects.server.list()}
       projects={props.projects.project.list().filter((project) => !chat.is(project.worktree))}

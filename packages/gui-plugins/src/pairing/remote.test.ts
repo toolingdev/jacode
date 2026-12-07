@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { addressMethod, countdown, deviceAddresses, remoteAddress } from "./remote"
+import { addressMethod, countdown, deviceAddresses, parseAddress, remoteAddress } from "./remote"
 
 test.each([
   [
@@ -57,4 +57,26 @@ describe("deviceAddresses", () => {
 
 test("countdown shows minutes and padded seconds", () => {
   expect([countdown(300), countdown(65), countdown(9)]).toEqual(["5:00", "1:05", "0:09"])
+})
+
+test.each([
+  ["an HTTPS origin", "https://computer.example.com", "https://computer.example.com"],
+  ["without trailing slashes", "https://computer.example.com//", "https://computer.example.com"],
+  ["with its port and path", " https://proxy.example:8443/opencode/ ", "https://proxy.example:8443/opencode"],
+  ["an empty field as remote access", "  ", undefined],
+])("pairing address: %s", (_, value, expected) => {
+  expect(parseAddress(value)).toEqual({ address: expected })
+})
+
+test.each([
+  ["plain HTTP", "http://computer.local:4096"],
+  ["a user name", "https://me@computer.example"],
+  ["a password", "https://me:secret@computer.example"],
+  ["a query", "https://computer.example/?token=1"],
+  ["an empty query", "https://computer.example?"],
+  ["a fragment", "https://computer.example/#pair"],
+  ["no scheme", "computer.example.com"],
+  ["text that isn't an address", "not an address"],
+])("pairing address refuses %s", (_, value) => {
+  expect(parseAddress(value)).toBeUndefined()
 })

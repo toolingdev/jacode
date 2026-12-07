@@ -39,6 +39,8 @@ const setup: Plugin.MainSetup = async (ctx) => {
     make({
       currentVersion: build.version,
       platform,
+      // Fork: JaCode keeps upstream's automatic checks on; it has no switch for them.
+      automaticChecks: () => true,
       // The updater stays active through the handoff, so a failed install returns to a state the user can retry.
       restart: (handoff) =>
         Effect.tryPromise({

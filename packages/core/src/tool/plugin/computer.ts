@@ -1,3 +1,5 @@
+// Packages that type-check core's sources from outside it (such as plugins' tests) need the `*.jxa` module declaration.
+/// <reference path="../../jxa.d.ts" />
 export * as ComputerTool from "./computer.js"
 
 import { mkdtemp, readFile, rm } from "node:fs/promises"

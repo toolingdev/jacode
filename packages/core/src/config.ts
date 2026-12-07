@@ -142,6 +142,7 @@ export const Options = Schema.Struct({
   claude: Schema.optional(Schema.Boolean),
   file: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
+  debounce: Schema.optional(Schema.DurationFromString),
 })
 export type Options = typeof Options.Type
 
@@ -537,7 +538,7 @@ export const layer = (options?: Options) =>
       // Subscribe eagerly so synchronous watch readiness isn't dropped.
       const pendingReloads = yield* PubSub.subscribe(reloads)
       yield* Stream.fromSubscription(pendingReloads).pipe(
-        Stream.debounce("100 millis"),
+        Stream.debounce(options?.debounce ?? "100 millis"),
         Stream.runForEach(() =>
           reload().pipe(Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause }))),
         ),
@@ -596,25 +597,15 @@ export const layer = (options?: Options) =>
           const filepath =
             (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc")
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
-          // Only the fields the patch names change; null removes one.
-          const fields = [
-            ...("shell" in patch ? [{ path: ["shell"], value: patch.shell ?? undefined }] : []),
-            ...("computer" in patch ? [{ path: ["experimental", "computer_use"], value: patch.computer ?? undefined }] : []),
-          ]
           const updated = yield* Effect.try({
-            try: () =>
-              fields.reduce(
-                (current, field) =>
-                  applyEdits(
-                    current,
-                    modify(current, field.path, field.value, { formattingOptions: { tabSize: 2, insertSpaces: true } }),
-                  ),
-                text,
-              ),
+            try: () => applyPatch(text, patch),
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
           })
           yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
-          yield* requestReload
+          yield* reload().pipe(
+            Effect.provide(context),
+            Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause })),
+          )
         },
         (effect) => updateLock.withPermit(effect),
       )
@@ -817,3 +808,49 @@ export function configured(options?: Options) {
 }
 
 export const node = configured()
+
+function applyPatch(text: string, patch: Patch) {
+  const withShell = patch.shell !== undefined ? editConfigJson(text, ["shell"], patch.shell ?? undefined) : text
+  // Fork feature: null removes the Mac's screen-use choice (`experimental.computer_use`).
+  const withComputer =
+    patch.computer !== undefined
+      ? editConfigJson(withShell, ["experimental", "computer_use"], patch.computer ?? undefined)
+      : withShell
+  if (patch.agents?.title?.model === undefined) return withComputer
+  return applyTitleModelPatch(withComputer, patch.agents.title.model)
+}
+
+function applyTitleModelPatch(text: string, model: string | null) {
+  if (model !== null) return editConfigJson(text, ["agents", "title", "model"], model)
+  const parsed: unknown = parse(text, [], { allowTrailingComma: true })
+  if (!isRecord(parsed)) return text
+  const nativeTitle = isRecord(parsed.agents) && isRecord(parsed.agents.title) ? parsed.agents.title : undefined
+  const withoutModel =
+    nativeTitle && "model" in nativeTitle ? editConfigJson(text, ["agents", "title", "model"], undefined) : text
+  // Keep an explicit empty native `agents.title` when legacy V1 keys exist so ConfigNormalize clears
+  // the title model without deleting `small_model` or `agent.title.model` for V1 installs.
+  if (hasLegacyTitleModel(parsed))
+    return nativeTitle ? withoutModel : editConfigJson(withoutModel, ["agents", "title"], {})
+  return nativeTitle ? pruneEmptyObjectPath(withoutModel, ["agents", "title"]) : withoutModel
+}
+
+function hasLegacyTitleModel(parsed: Record<string, unknown>) {
+  if (typeof parsed.small_model === "string") return true
+  return isRecord(parsed.agent) && isRecord(parsed.agent.title) && parsed.agent.title.model !== undefined
+}
+
+function pruneEmptyObjectPath(text: string, [rootKey, childKey]: readonly [string, string]) {
+  const parsed: unknown = parse(text, [], { allowTrailingComma: true })
+  if (!isRecord(parsed)) return text
+  const root = parsed[rootKey]
+  if (!isRecord(root)) return text
+  const child = root[childKey]
+  const emptyChild = isRecord(child) && Object.keys(child).length === 0
+  const withoutChild = emptyChild ? editConfigJson(text, [rootKey, childKey], undefined) : text
+  const remaining = Object.keys(root).filter((key) => key !== childKey || !emptyChild)
+  return remaining.length === 0 ? editConfigJson(withoutChild, [rootKey], undefined) : withoutChild
+}
+
+function editConfigJson(text: string, jsonPath: string[], value: unknown) {
+  return applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { tabSize: 2, insertSpaces: true } }))
+}
