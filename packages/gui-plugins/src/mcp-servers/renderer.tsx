@@ -55,6 +55,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       a.name.localeCompare(b.name),
     )
   }
+
   const rules = (input: ComposerPillProps) => input.session.server.data.session.get(input.session.id)?.permissions
   const [saving, setSaving] = createSignal(false)
 

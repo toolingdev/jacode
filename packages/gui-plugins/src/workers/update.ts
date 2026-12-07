@@ -23,6 +23,7 @@ export type Outcome =
  */
 export async function obtain(input: { readonly binaries: string; readonly version: string; readonly name: string }) {
   const file = path.join(input.binaries, input.name)
+
   const here = await access(file).then(
     () => true,
     () => false,
@@ -30,6 +31,7 @@ export async function obtain(input: { readonly binaries: string; readonly versio
 
   if (here) return file
   const release = await byVersion(input.version, AbortSignal.timeout(30_000))
+  // SAFETY: worker file names are `opencode-<target>`, so the rest is a release target.
   const asset = release?.file(input.name.replace("opencode-", "") as Target)
 
   if (!asset) throw new Error(`No release carries the worker software for version ${input.version}`)
@@ -46,6 +48,7 @@ export async function updateWorker(input: {
   readonly step: (state: "downloading" | "updating") => void
 }): Promise<Outcome> {
   const address = parseAddress(input.target)
+
   const run = (mode: "probe" | "install", timeout: number) =>
     runOn({
       address,
@@ -57,11 +60,14 @@ export async function updateWorker(input: {
   const probe = await run("probe", 60_000).catch((error: Error) => error)
 
   if (probe instanceof SshError && probe.problem === "connection") return { state: "offline" }
+
   if (probe instanceof Error) return { state: "failed", message: probe.message }
+
   if (probe.state === "unmanaged") return { state: "unmanaged" }
   const version = probe.version ?? ""
 
   if (version.endsWith(input.version)) return { state: "current", version: input.version }
+
   // An answer the worker could not give counts as busy: a restart is only safe when it is known to be idle.
   if (probe.busy !== "no") return { state: "busy", version }
   const name = binaryName(probe.arch ?? "")
@@ -75,6 +81,7 @@ export async function updateWorker(input: {
   const result = await run("install", 3 * 60_000)
 
   if (result.state === "updated") return { state: "updated", version: input.version }
+
   if (result.state === "rolled-back") return { state: "rolled-back", version }
 
   return { state: "failed", version, message: `The worker could not install the update (${result.state ?? "no answer"})` }

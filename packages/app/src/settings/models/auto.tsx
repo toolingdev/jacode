@@ -148,11 +148,13 @@ export const SettingsAuto: Component = () => {
   // Models Auto hands a request to when the model it picked declines it, in the order tried. Any connected model may
   // be listed, so one kept out of the picker can still be the fallback.
   const unrestricted = () => settings()?.unrestricted ?? []
+
   const named = (key: string) => {
     const item = models.list().find((model) => `${model.provider.id}/${model.id}` === key)
 
     return item ? `${item.provider.name} · ${item.name}` : key
   }
+
   const unrestrictedOptions = createMemo((): Option[] => [
     { value: UNSET, label: language.t("settings.auto.unrestricted.add") },
     ...models
@@ -161,6 +163,7 @@ export const SettingsAuto: Component = () => {
       .map((item) => ({ value: `${item.provider.id}/${item.id}`, label: `${item.provider.name} · ${item.name}` }))
       .toSorted((a, b) => a.label.localeCompare(b.label)),
   ])
+
   const setUnrestricted = (next: readonly string[]) => change({ unrestricted: next.length > 0 ? [...next] : undefined })
 
   // Models every chat moves to when its provider's allowance or credits run out, in the order tried, before the free

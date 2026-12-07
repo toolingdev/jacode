@@ -190,6 +190,7 @@ export const SettingsModels: Component<{
 
     return [price, context].filter((part) => part !== undefined).join(" · ")
   }
+
   const searching = () => list.filter().length > 0
   const expanded = (key: string) => searching() || !store.collapsed[key]
 

@@ -14,10 +14,13 @@ import { Schema } from "effect"
 
 // Overridable for testing: another repository, or a local server that answers like GitHub's releases API.
 const REPO = process.env.JACODE_RELEASES_REPO ?? "toolingdev/jacode"
+
 const API = process.env.JACODE_RELEASES_API ?? `https://api.github.com/repos/${REPO}`
+
 const MANIFEST = /^jacode-release-(.+)\.json$/
 
 const File = Schema.Struct({ name: Schema.String, sha256: Schema.String })
+
 const Manifest = Schema.Struct({
   version: Schema.String,
   files: Schema.Struct({
@@ -26,11 +29,15 @@ const Manifest = Schema.Struct({
     "linux-arm64": Schema.optionalKey(File),
   }),
 })
+
 const decodeManifest = Schema.decodeUnknownSync(Manifest)
 
 const Asset = Schema.Struct({ name: Schema.String, browser_download_url: Schema.String })
+
 const Release = Schema.Struct({ tag_name: Schema.String, assets: Schema.Array(Asset) })
+
 const decodeRelease = Schema.decodeUnknownSync(Release)
+
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release))
 
 export type Target = keyof typeof Manifest.Type.files
@@ -100,6 +107,7 @@ export async function download(file: { readonly url: string; readonly sha256: st
     await rm(partial, { force: true })
     throw new Error("The download did not match its checksum")
   }
+
   await rename(partial, path)
 }
 
@@ -122,6 +130,8 @@ async function open(release: typeof Release.Type, signal?: AbortSignal): Promise
   }
 }
 
+// The fetch boundary: each caller decodes the body with its own schema right away.
+// oxlint-disable-next-line anti-slop/no-unknown-returns
 async function json(url: string, signal?: AbortSignal): Promise<unknown> {
   const response = await fetch(url, {
     signal,

@@ -52,6 +52,7 @@ const setup: Plugin.MainSetup = (ctx) => {
 
     if (mode === "install") {
       const name = binaryName(await runOn({ address, command: "uname -m", timeout: 30_000 }))
+
       // The copy beside the app, else the one of this version from JaCode's releases.
       const binary = name
         ? await obtain({ binaries, version: ctx.cli.version, name })
@@ -120,13 +121,18 @@ const setup: Plugin.MainSetup = (ctx) => {
   const cycle = async (only?: string) => {
     if (queue.running) {
       queue.again = true
+
       return
     }
+
     queue.running = true
+
     for (const [id, entry] of updates) {
       if (only ? id !== only : !auto.value) continue
+
       if (!only && ["current", "updated", "rolled-back", "unmanaged"].includes(entry.status.state)) continue
       status(id, { state: "checking", version: entry.status.version })
+
       const outcome = await updateWorker({
         target: entry.target.target,
         version: ctx.cli.version,
@@ -136,7 +142,9 @@ const setup: Plugin.MainSetup = (ctx) => {
 
       status(id, outcome)
     }
+
     queue.running = false
+
     if (queue.again) {
       queue.again = false
       void cycle()
@@ -158,14 +166,17 @@ const setup: Plugin.MainSetup = (ctx) => {
       const ids = new Set(input.workers.map((worker) => worker.id))
 
       for (const id of updates.keys()) if (!ids.has(id)) updates.delete(id)
+
       for (const target of input.workers) {
         const known = updates.get(target.id)
 
         // A new address is a new machine as far as its version goes.
         if (known && known.target.target === target.target) known.target = target
+
         if (!known || known.target.target !== target.target)
           updates.set(target.id, { target, status: { id: target.id, name: target.name, state: "checking" } })
       }
+
       provider.changed()
       void cycle()
     },
@@ -173,6 +184,7 @@ const setup: Plugin.MainSetup = (ctx) => {
     setAuto: async (input) => {
       auto.set(input.auto)
       provider.changed()
+
       if (input.auto) void cycle()
     },
     check: (request) => report(request, "check"),

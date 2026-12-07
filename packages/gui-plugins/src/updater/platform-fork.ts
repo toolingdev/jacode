@@ -21,6 +21,8 @@ export const make = Effect.fn("Updater.platform.fork")(function* () {
   const staging = join(app.getPath("temp"), "jacode-update")
   // The running app bundle: JaCode.app/Contents/MacOS/JaCode.
   const bundle = dirname(dirname(dirname(app.getPath("exe"))))
+  // The release the last check found, kept for the download that follows it.
+  // oxlint-disable-next-line anti-slop/no-known-value-widening
   const found: { release?: Found } = {}
 
   return {
@@ -54,6 +56,7 @@ export const make = Effect.fn("Updater.platform.fork")(function* () {
           const id = await plist(join(staging, "JaCode.app"), "CFBundleIdentifier")
 
           if (version !== release.version) throw new Error(`The download holds version ${version}, not ${release.version}`)
+
           if (id !== (await plist(bundle, "CFBundleIdentifier"))) throw new Error("The download is a different app")
           await execFileAsync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", join(staging, "JaCode.app")]).catch(
             () => undefined,

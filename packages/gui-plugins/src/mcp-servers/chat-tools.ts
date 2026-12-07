@@ -22,6 +22,7 @@ export function isOff(rules: readonly Rule[] | undefined, server: string) {
 /** A chat's rules with a server switched on or off, keeping every other rule as it was. */
 export function withServer(rules: readonly Rule[] | undefined, server: string, on: boolean): Rule[] {
   const rule = offRule(server)
+
   const rest = (rules ?? []).filter(
     (item) => !(item.action === rule.action && item.resource === "*" && item.effect === "deny"),
   )

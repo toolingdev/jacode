@@ -131,12 +131,14 @@ const ModelList: Component<{
   })
 
   const models = createMemo(() => controller.models(store.search))
+
   // Fork feature: Auto rows lead the touch list as they do the desktop picker, until a search narrows it.
   const modelGroups = createMemo(() =>
     store.search.trim()
       ? controller.groups(models())
       : controller.withAuto(controller.groups(models()), language.t("dialog.model.auto")),
   )
+
   const expanded = (provider: string) => store.search.length > 0 || !store.collapsed[provider]
 
   // Rows in display order: ProviderModelSections lists the free models last.

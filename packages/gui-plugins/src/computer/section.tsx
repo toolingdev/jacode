@@ -15,12 +15,14 @@ type Allowed = { readonly id: string; readonly kind: string; readonly project: s
 export default function MacControlSection() {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
+
   const server = createMemo(() =>
     ctx.servers
       .list()
       .flatMap((id) => ctx.servers.get(id) ?? [])
       .find((ref) => ref.builtin),
   )
+
   // `undefined` until the config is read.
   const [enabled, setEnabled] = createSignal<boolean>()
   const [allowed, setAllowed] = createSignal<readonly Allowed[]>([])
@@ -32,6 +34,7 @@ export default function MacControlSection() {
     void client.config.get().then(
       (entries) => {
         const boundary = entries.findIndex((entry) => entry.type === "directory")
+
         const value = (boundary === -1 ? entries : entries.slice(0, boundary))
           .flatMap((entry) => (entry.type === "document" ? [entry.info.experimental?.computer_use] : []))
           .findLast((found) => found !== undefined)
@@ -84,6 +87,7 @@ export default function MacControlSection() {
       })
   }
 
+  // SAFETY: the `some` check proves `kind` is one of KINDS before the key is built from it.
   const label = (kind: string) =>
     KINDS.some((known) => known === kind) ? ctx.t(`kind.${kind}` as `kind.${(typeof KINDS)[number]}`) : kind
 

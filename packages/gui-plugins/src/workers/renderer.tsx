@@ -95,21 +95,25 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   // Fork feature: every worker follows the app's version. Workers set up over SSH are known by their address; a worker
   // connected by a pairing link needs its SSH address given once on the Workers page.
   const ssh = ctx.use(Ssh)
+
   const addresses = ctx.storage.store("updateAddresses", {
     schema: Schema.Record(Schema.String, Schema.String),
     initial: {},
   })
+
   const main = () => {
     const live = ipc()
 
     return live.status === "active" ? live.value : undefined
   }
+
   const linked = () =>
     ctx.servers
       .list()
       .flatMap((id) => ctx.servers.get(id) ?? [])
       .filter((ref) => !ref.builtin && !ref.local && URL.canParse(ref.url))
       .map((ref) => ({ id: `link:${ref.id}`, name: ref.name, target: addresses.value?.[`link:${ref.id}`] }))
+
   const sshWorkers = () => {
     const live = ssh()
 
@@ -119,6 +123,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   createKeyed(
     () => {
       const client = main()
+
       const workers: UpdateTarget[] = [
         ...sshWorkers().map((config) => ({ id: `ssh:${config.id}`, name: config.name, target: config.target })),
         ...linked().flatMap((worker) => (worker.target ? [{ id: worker.id, name: worker.name, target: worker.target }] : [])),
@@ -144,6 +149,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       const live = ssh()
 
       if (live.status !== "active") return
+
       for (const config of sshWorkers().filter((item) => ids.split("\n").includes(item.id)))
         void live.value.start({ ...config, background: true }).catch(() => undefined)
     },
@@ -156,6 +162,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     updateNow: (id) => main()?.updateNow({ id }) ?? Promise.resolve(),
     setAddress: (id, target) => addresses.set({ ...addresses.value, [id]: target }),
   }
+
   const Updates = lazy(() => import("./updates"))
 
   ctx.add(SettingsPage, {
@@ -264,8 +271,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 export type Tracking = {
   readonly state: () => WorkersState | undefined
   readonly linked: () => readonly { readonly id: string; readonly name: string; readonly target?: string }[]
-  readonly setAuto: (auto: boolean) => Promise<unknown>
-  readonly updateNow: (id: string) => Promise<unknown>
+  readonly setAuto: (auto: boolean) => Promise<void>
+  readonly updateNow: (id: string) => Promise<void>
   readonly setAddress: (id: string, target: string) => void
 }
 
