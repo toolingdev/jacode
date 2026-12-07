@@ -27,6 +27,8 @@ import { useI18n } from "@opencode/ui/context/i18n"
 import { Button } from "@opencode/ui/button"
 import { Keybind } from "@opencode/ui/keybind"
 import { Menu } from "@opencode/ui/menu"
+import { Popover } from "@kobalte/core/popover"
+import { useComposerTouchExtras } from "../touch-extras"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { AttachmentCard } from "@opencode/session-ui/attachment-card"
@@ -1601,6 +1603,8 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
   const i18n = useI18n()
   const view = props.controller.view
   const keep = (event: MouseEvent) => event.preventDefault()
+  const extras = useComposerTouchExtras()
+  const [state, setState] = createStore({ add: false })
 
   // Docked, the bar is the bottom edge and pads itself for the home indicator, so the shell's main area and a bottom
   // titlebar stop doing so.
@@ -1665,16 +1669,56 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
           </Button>
         }
       >
-        <IconButton
-          data-action="composer-attach-file"
-          variant="ghost-muted"
-          class="size-11 rounded-lg"
-          icon={<Icon name="plus" />}
-          aria-label={i18n.t("ui.promptInput.add")}
-          disabled={view.draftOnly}
-          onMouseDown={keep}
-          onClick={props.controller.attach}
-        />
+        <Show
+          when={(extras?.count() ?? 0) > 0 && extras}
+          fallback={
+            <IconButton
+              data-action="composer-attach-file"
+              variant="ghost-muted"
+              class="size-11 rounded-lg"
+              icon={<Icon name="plus" />}
+              aria-label={i18n.t("ui.promptInput.add")}
+              disabled={view.draftOnly}
+              onMouseDown={keep}
+              onClick={props.controller.attach}
+            />
+          }
+        >
+          {(current) => (
+            // Fork feature: with the screen's pills to offer, the add button opens a menu of attaching and them.
+            <Popover open={state.add} onOpenChange={(open) => setState("add", open)} placement="top-start" gutter={8}>
+              <Popover.Trigger
+                as={IconButton}
+                data-action="composer-add-menu"
+                variant="ghost-muted"
+                class="size-11 rounded-lg"
+                icon={<Icon name="plus" />}
+                aria-label={i18n.t("ui.promptInput.add")}
+                disabled={view.draftOnly}
+              />
+              <Popover.Portal>
+                <Popover.Content
+                  data-slot="composer-add-menu"
+                  class="z-50 flex w-72 flex-col gap-2 rounded-xl border border-v2-border-border-base bg-v2-background-bg-base p-2 shadow-lg"
+                >
+                  <Button
+                    data-action="composer-attach-file"
+                    variant="ghost"
+                    class="h-11 justify-start gap-2 rounded-lg px-3 text-[15px] leading-5"
+                    onClick={() => {
+                      setState("add", false)
+                      props.controller.attach()
+                    }}
+                  >
+                    <Icon name="plus" />
+                    {i18n.t("ui.promptInput.add")}
+                  </Button>
+                  {current().render(() => setState("add", false))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover>
+          )}
+        </Show>
         <For
           each={
             [

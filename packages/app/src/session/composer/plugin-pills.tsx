@@ -2,6 +2,7 @@ import { Icon } from "@opencode/ui/icon"
 import { Menu } from "@opencode/ui/menu"
 import { Popover } from "@kobalte/core/popover"
 import { createOverlayFocus } from "@opencode/ui/context/overlay-focus"
+import { createMediaQuery } from "@solid-primitives/media"
 import { createMemo, For, Match, Show, Switch, untrack, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import {
@@ -33,9 +34,15 @@ export function SessionPluginPills(props: {
   screen: SessionScreen
   /** The lane's alignment, which places the pills and their menus. */
   alignment: Accessor<Alignment>
+  /**
+   * Fork feature: `list` stacks the pills in the touch bar's add menu. In the lane they hide on a touch screen, where
+   * that menu offers them instead of covering the conversation.
+   */
+  variant?: "lane" | "list"
 }) {
   const host = usePluginHost()
   const alignment = props.alignment
+  const touch = createMediaQuery("(hover: none) and (pointer: coarse)")
 
   const input: ComposerPillProps = {
     get session() {
@@ -51,11 +58,16 @@ export function SessionPluginPills(props: {
   )
 
   return (
-    <Show when={items().length > 0}>
+    <Show when={items().length > 0 && (props.variant === "list" || !touch())}>
       <div
         data-component="session-plugin-pills"
-        class="flex min-w-0 shrink items-center gap-2 [&:not(:has(*))]:hidden"
-        classList={{ "-order-2": alignment() === "end", "order-2": alignment() !== "end" }}
+        class="flex min-w-0 gap-2 [&:not(:has(*))]:hidden"
+        classList={{
+          "shrink items-center": props.variant !== "list",
+          "flex-col items-start": props.variant === "list",
+          "-order-2": props.variant !== "list" && alignment() === "end",
+          "order-2": props.variant !== "list" && alignment() !== "end",
+        }}
       >
         <For each={items()}>
           {(item) => (
@@ -67,6 +79,22 @@ export function SessionPluginPills(props: {
       </div>
     </Show>
   )
+}
+
+/** Fork feature: how many plugin pills have something to show, for the touch bar's add menu. */
+export function usePluginPillCount(props: { session: MountedSession; screen: SessionScreen }) {
+  const host = usePluginHost()
+
+  const input: ComposerPillProps = {
+    get session() {
+      return props.session
+    },
+    get screen() {
+      return props.screen
+    },
+  }
+
+  return createMemo(() => host.items(ComposerPill).filter((item) => item.value.show(input)).length)
 }
 
 function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; alignment: Accessor<Alignment> }) {

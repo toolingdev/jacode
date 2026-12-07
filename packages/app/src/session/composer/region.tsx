@@ -52,7 +52,8 @@ import { SubagentBar } from "./subagent-bar"
 import { createSessionRequestModel } from "../requests/model"
 import type { Region } from "@/runtime/plugin/panels"
 import { SessionLocationMissing } from "./location-missing"
-import { SessionPluginPills } from "./plugin-pills"
+import { SessionPluginPills, usePluginPillCount } from "./plugin-pills"
+import { ComposerTouchExtrasContext } from "@/composer/touch-extras"
 import { createTimelineActions, type TimelineActionsView, type TimelinePendingActions } from "./timeline-actions"
 import type { MountedSession, SessionScreen } from "@opencode/plugin/gui"
 
@@ -599,6 +600,15 @@ export function ActiveSessionComposerRegion(props: {
     return props.session.data.info()?.outcome
   }
 
+  const pillCount = usePluginPillCount({
+    get session() {
+      return props.view()
+    },
+    get screen() {
+      return props.screen
+    },
+  })
+
   const freeLimit = useFreeLimit(() => props.model.composer.model.paid)
 
   return (
@@ -664,12 +674,26 @@ export function ActiveSessionComposerRegion(props: {
                 }
               >
                 <VoiceComposer session={props.session.data.info()}>
-                  <Composer
-                    model={props.model.composer}
-                    borderUnderlay
-                    readOnly={props.model.queue.undoing()}
-                    suggestionBoundary={props.suggestionBoundary}
-                  />
+                  <ComposerTouchExtrasContext.Provider
+                    value={{
+                      count: pillCount,
+                      render: () => (
+                        <SessionPluginPills
+                          session={props.view()}
+                          screen={props.screen}
+                          alignment={() => "start"}
+                          variant="list"
+                        />
+                      ),
+                    }}
+                  >
+                    <Composer
+                      model={props.model.composer}
+                      borderUnderlay
+                      readOnly={props.model.queue.undoing()}
+                      suggestionBoundary={props.suggestionBoundary}
+                    />
+                  </ComposerTouchExtrasContext.Provider>
                 </VoiceComposer>
               </Show>
             </div>
