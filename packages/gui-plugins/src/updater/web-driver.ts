@@ -139,6 +139,11 @@ export function startWebUpdater(options: WebUpdaterOptions) {
       })
       track(registration.installing)
       dispatch({ type: "registered", worker: newest(registration) })
+
+      // Fork feature: a reload does not swap in a build that finished downloading earlier (the waiting worker only
+      // takes over once every window closes, which a phone's tab or installed app rarely does), so a window that opens
+      // with one waiting moves to it now, before anything is typed or running in it.
+      if (controlled && registration.waiting) return dispatch({ type: "apply.requested" })
       check(false)
     })
 
