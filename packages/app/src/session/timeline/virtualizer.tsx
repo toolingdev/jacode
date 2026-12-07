@@ -638,13 +638,22 @@ export function createTimelineVirtualizer(input: Input) {
     const root = listRoot()
 
     if (!adjustment || !root) return
+    // iOS drops a scroll write made while a finger or momentum moves the view. The rows would lose their translation
+    // and the offset stay put, jumping the view up by the whole adjustment, and near the top every history page loaded
+    // after that would jump it again. Halting native scrolling for the write makes it land.
+    const halt = defersAdjustments(input.follow.peek())
+
     // Transfer the translation into the native offset in the same paint.
     batch(() => {
       setRendering("scrollAdjustment", 0)
 
       if (virtualContent) virtualContent.style.height = `${virtualizer.getTotalSize()}px`
+
+      if (halt) root.style.overflowY = "hidden"
       elementScroll(Math.max(0, root.scrollTop + adjustment), {}, virtualizer)
     })
+
+    if (halt) requestAnimationFrame(() => root.style.removeProperty("overflow-y"))
   }
 
   // A row mounts with the row and the place it draws, so it never has to find either. TanStack lists the rows it last
