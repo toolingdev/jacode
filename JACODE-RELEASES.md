@@ -3,6 +3,63 @@
 Each release lists what JaCode added and what it brought in from upstream OpenCode. Builds are on the
 [Releases page](https://github.com/toolingdev/jacode/releases).
 
+## 2026.12.07
+
+The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
+Open, or run `xattr -dr com.apple.quarantine /Applications/JaCode.app` in Terminal. An installed JaCode offers this
+build as an update.
+
+### Downloads
+
+- `JaCode-2026.12.07-mac-arm64.zip`: the desktop app for Apple silicon Macs. Unzip and move JaCode to Applications.
+- `opencode-linux-x64` and `opencode-linux-arm64`: the worker software for Linux computers, the same version as the
+  app (`0.0.0-dev-202612071913`). The app installs and updates them on your workers itself.
+- `jacode-release-0.0.0-dev-202612071913.json`: the manifest the app and workers use to find and check this release.
+
+### What JaCode adds
+
+- **Usage page.** Settings › Usage has one card per provider across every connected computer: the plan's allowance
+  once (OpenCode Go's 5-hour, weekly and monthly use included), what each computer used it for, and the models behind
+  a Show toggle. The plan menu in the chat header opens it, and hovering the chat's spend shows it by provider.
+- **Backup models.** When a provider's allowance runs out, the chat moves to the next backup model, and a failing
+  backup hands on to the one after it.
+- **Message times.** Every message shows when it was sent, and every reply when it finished, without hovering.
+  Hover a time for the full date.
+- **Phones.** The pills above the composer move into the touch bar's add menu, and the jump-to-latest button no
+  longer hides under them.
+- **Pairing.** Pair a device straight to a worker, from the worker's chat header.
+
+### Brought in from upstream OpenCode
+
+536 upstream commits, through `d5f621afc4` (2026-12-06). Highlights:
+
+- **Artifacts**: a new artifact store with S3, Cloudflare and Vercel providers.
+- **Code Mode**: a stateful REPL with concurrent cells, scripts that survive a server restart and resume after a
+  handoff, a classify tool for decision models, and durable shell and execute calls.
+- **Media**: read audio and video files with models that accept them, @mention attached media, step through a
+  reply's images with the arrow keys, and image, video and transcription jobs share one shape.
+- **Models**: new chats start on the most recently used model, a title model can be set in Settings › Models, and
+  models.dev data ships with the app.
+- **Machines and workers**: read files and run shell commands on paired machines, local paths in machine copy and
+  move, and the pairing address can be edited in the Pair a device dialog.
+- **App**: Settings opens in its own window with Mod+Shift+Comma, a contextual add menu and side panel empty state,
+  automations can run now from the list, and the new question UI is on in every build.
+- **Tools**: a cancel tool for background work, ripgrep on the shell PATH, and MCP resilience always on.
+- Many fixes across the timeline, the TUI, providers and sign-in.
+
+### Kept as JaCode has it
+
+Where upstream changed code JaCode had changed, JaCode's version stays: Auto rows in the model pickers and the Auto
+section in Settings › Models, the plan badges and provider switches in Settings, worker pairing with its link QR code
+and address list, "This computer" in the Workers list, inline generated images, message times, and "chat" wording in
+new texts.
+
+### Left out
+
+- Upstream's "Check for updates automatically" and "Install updates on quit" switches: JaCode updates from its own
+  releases and always checks.
+- Upstream's speed selector was removed upstream, so the composer no longer needs JaCode's Auto special case for it.
+
 ## 2026.11.30
 
 The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
