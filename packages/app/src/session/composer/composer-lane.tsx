@@ -1,4 +1,5 @@
-import { createMemo, type ParentProps } from "solid-js"
+import { createResizeObserver } from "@solid-primitives/resize-observer"
+import { createMemo, createSignal, onCleanup, type ParentProps } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useSettings } from "@/settings/model"
 import "./composer-lane.css"
@@ -27,9 +28,23 @@ export function composerLanePlacement(alignment: "center" | "start" | "end") {
 // composer region or moves the timeline. Every pill shares the lane's one row.
 export function SessionComposerLane(props: ParentProps) {
   const alignment = useComposerLaneAlignment()
+  const [lane, setLane] = createSignal<HTMLDivElement>()
+
+  // The timeline's jump-to-latest button sits above the composer, where a full lane would cover it on a narrow
+  // screen: publish the lane's height while it shows anything, so the button rises above the pills.
+  createResizeObserver(lane, (rect, element) => {
+    if (!(element instanceof HTMLElement)) return
+    const panel = element.closest<HTMLElement>('[data-slot="session-chat-panel"]')
+
+    panel?.style.setProperty("--session-composer-lane", `${rect.height > 0 ? element.offsetHeight : 0}px`)
+  })
+  onCleanup(() =>
+    lane()?.closest<HTMLElement>('[data-slot="session-chat-panel"]')?.style.removeProperty("--session-composer-lane"),
+  )
 
   return (
     <div
+      ref={setLane}
       data-component="session-composer-lane"
       data-alignment={alignment()}
       class="pointer-events-none absolute inset-x-0 bottom-full flex items-end gap-2 pb-2.5"

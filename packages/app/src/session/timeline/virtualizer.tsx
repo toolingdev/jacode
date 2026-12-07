@@ -1185,7 +1185,7 @@ export function createTimelineVirtualizer(input: Input) {
             "opacity-0 translate-y-1 motion-reduce:translate-y-0 duration-[110ms] ease-[cubic-bezier(.4,0,1,1)]":
               !input.scroll().overflow || !input.scroll().jump,
           }}
-          style={{ bottom: `${bottomInset() + 32}px` }}
+          style={{ bottom: `calc(${bottomInset() + 32}px + var(--session-composer-lane, 0px))` }}
           inert={!input.scroll().overflow || !input.scroll().jump}
         >
           <button
