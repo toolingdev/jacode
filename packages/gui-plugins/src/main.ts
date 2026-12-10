@@ -24,6 +24,7 @@ import time from "./time"
 import workers from "./workers"
 import subscriptionUsage from "./subscription-usage"
 import computer from "./computer"
+import mcpApp from "./mcp-app"
 
 /** Built-in plugins with their main entries, by id. Lists every built-in so their ids stay reserved. */
 export const builtins = compose({
@@ -52,4 +53,5 @@ export const builtins = compose({
   workers: { ...workers, mainEntry: () => import("./workers/main") },
   "subscription-usage": subscriptionUsage,
   computer,
+  "mcp-app": mcpApp,
 })

@@ -508,7 +508,7 @@ function createModelSelectorController(input: {
       const chosen = model.key()
 
       if (chosen && isAutoModel(chosen)) return `${chosen.providerID}:${chosen.modelID}`
-      const value = model.current()
+      const value = model.standard?.() ?? model.current()
 
       return value ? modelKey(value) : undefined
     },

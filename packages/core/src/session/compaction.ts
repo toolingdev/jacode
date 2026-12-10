@@ -12,7 +12,6 @@ import {
   UnknownProviderError,
   type Usage,
 } from "@opencode/ai/effect"
-import type { StreamOptions } from "@opencode/ai/internal"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -542,7 +541,7 @@ export const layer = Layer.effect(
             context.model.limit,
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) },
           )
-          const reply = yield* stream(context, prompted, prepared.options, background)
+          const reply = yield* stream(context, prompted, prepared, background)
           if (filled(reply.text)) return reply
 
           const nudged = fitOutput(
@@ -550,7 +549,7 @@ export const layer = Layer.effect(
             context.model.limit,
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) + Token.estimate(NUDGE) },
           )
-          const retry = yield* stream(context, nudged, prepared.options, background)
+          const retry = yield* stream(context, nudged, prepared, background)
           if (filled(retry.text)) return retry
           return yield* Effect.fail<Failure>({
             error: {
@@ -628,7 +627,9 @@ export const layer = Layer.effect(
           return Effect.gen(function* () {
             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
             const retained = recentUserMessages(history, context.model, keep)
-            const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
+            const response = yield* llm
+              .compact(request, { ...prepared.options, mechanism: "trigger" })
+              .pipe(Effect.provideContext(prepared.context ?? Context.empty()))
             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
           })
         }
@@ -716,7 +717,10 @@ export const layer = Layer.effect(
         const error = toSessionError(cause)
         const tooLarge = cause.details.kind === "payload-too-large"
 
-        if (tooLarge && (request === prepared.request || request === shrink.history)) {
+        if (
+          (tooLarge || cause.details.kind === "media-limit") &&
+          (request === prepared.request || request === shrink.history)
+        ) {
           asText = true
           continue
         }
@@ -832,13 +836,14 @@ export const layer = Layer.effect(
     const stream = (
       context: SessionContext.Loaded,
       request: LLMRequest,
-      options: StreamOptions,
+      prepared: Pick<SessionModelRequest.Prepared, "options" | "context">,
       background?: Background,
     ) => {
       const sessionID = context.session.id
       const unusable = (error: SessionError.Error) => Effect.fail<Failure>({ error })
 
-      return llm.stream(request, options).pipe(
+      return llm.stream(request, prepared.options).pipe(
+        Stream.provideContext(prepared.context ?? Context.empty()),
         Stream.runFoldEffect(
           (): Streamed => ({ text: "" }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
@@ -1040,7 +1045,7 @@ const tailTokens = (context: SessionContext.Loaded, index: number) =>
 
 const tailLimit = (budget: number) => Math.floor(budget * PRECOMPUTED_TAIL_SHARE)
 
-const promptTokens = (tokens: { input: number; cache: { read: number; write: number } }) =>
+export const promptTokens = (tokens: { input: number; cache: { read: number; write: number } }) =>
   tokens.input + tokens.cache.read + tokens.cache.write
 
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }
@@ -1064,6 +1069,7 @@ const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<Sess
     tools: context.tools,
     initial: context.initial,
     messages,
+    attachmentPaths: context.attachmentPaths,
   })
 
 /**
@@ -1225,7 +1231,7 @@ export const estimatePrompt = (context: SessionContext.Loaded): Estimate => {
  * `RESERVE_MIN` when that is more. A summary request that must be shrunk is aimed at the same size. A window too small
  * to give up `RESERVE_MIN` keeps `RESERVE_SHARE`.
  */
-const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"], buffer: Settings["buffer"]) => {
+export const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"], buffer: Settings["buffer"]) => {
   // With no window at all, only a provider rejection can limit the request.
   const window = inputWindow(limit)
   if (window <= 0) return Number.POSITIVE_INFINITY
@@ -1250,7 +1256,7 @@ const summaryRoom = (limit: SessionContext.Loaded["model"]["limit"], output = RE
  * falls back to the context window. The context window also holds the reply, so an input limit above it, as some
  * catalogs and config overrides report, cannot be used in full.
  */
-const inputWindow = (limit: SessionContext.Loaded["model"]["limit"]) =>
+export const inputWindow = (limit: SessionContext.Loaded["model"]["limit"]) =>
   limit.input && limit.context ? Math.min(limit.input, limit.context) : limit.input || limit.context
 
 /**
@@ -1317,7 +1323,7 @@ const estimateTool = (tool: ToolEntry): number => {
 
 const estimateMessage = (message: Message) => message.content.reduce((sum, part) => sum + estimatePart(part), 0)
 
-const estimatePart = (part: ContentPart): number => {
+export const estimatePart = (part: ContentPart): number => {
   // An encrypted native compaction has no locally measurable size.
   if (part.type === "compaction") return Token.estimate(part.text ?? "")
   if (part.type === "effort") return 0
@@ -1337,7 +1343,7 @@ const estimatePart = (part: ContentPart): number => {
 }
 
 // Audio and video are counted by their size; a video costs at least what one frame, an image, does.
-const estimateMedia = (mime: string, base64Length: number) => {
+export const estimateMedia = (mime: string, base64Length: number) => {
   const type = mime.toLowerCase()
   if (type.startsWith("image/")) return IMAGE_TOKEN_ESTIMATE
   if (type === "application/pdf") return PDF_TOKEN_ESTIMATE

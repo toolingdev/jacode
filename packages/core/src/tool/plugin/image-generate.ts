@@ -362,6 +362,7 @@ export const Plugin = {
                 yield* files.write(saved, bytes)
                 return [
                   `Image request finished. Saved image: ${saved} (${ref}).`,
+                  ...(result.warnings ?? []).map((warning) => `Note: ${warning}.`),
                   // Fork feature: the app renders a Markdown image of a local path inline, which shows the result
                   // without the model reading it; a model that cannot take image input fails its next request if it does.
                   `Show it to the user by writing ![short description](${saved}) in your reply.`,

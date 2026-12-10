@@ -993,6 +993,7 @@ export const builtins = compose({
   workers: { ...workers, mainEntry: () => import("./workers/main") },
   "subscription-usage": subscriptionUsage,
   computer,
+  "mcp-app": mcpApp,
 })
 ```
 
@@ -1028,6 +1029,7 @@ export const builtins = compose({
   workers: { ...workers, windowEntry: eager(workersRenderer) },
   "subscription-usage": { ...subscriptionUsage, windowEntry: eager(subscriptionUsageRenderer) },
   computer: { ...computer, windowEntry: eager(computerRenderer) },
+  "mcp-app": { ...mcpApp, windowEntry: eager(mcpAppRenderer) },
 })
 ```
 
