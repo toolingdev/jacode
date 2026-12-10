@@ -3,6 +3,53 @@
 Each release lists what JaCode added and what it brought in from upstream OpenCode. Builds are on the
 [Releases page](https://github.com/toolingdev/jacode/releases).
 
+## 2026.12.10
+
+The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
+Open, or run `xattr -dr com.apple.quarantine /Applications/JaCode.app` in Terminal. An installed JaCode offers this
+build as an update.
+
+### Downloads
+
+- `JaCode-2026.12.10-mac-arm64.zip`: the desktop app for Apple silicon Macs. Unzip and move JaCode to Applications.
+- `opencode-linux-x64` and `opencode-linux-arm64`: the worker software for Linux computers, the same version as the
+  app (`0.0.0-dev-202612101508`). The app installs and updates them on your workers itself.
+- `jacode-release-0.0.0-dev-202612101508.json`: the manifest the app and workers use to find and check this release.
+
+### What JaCode adds
+
+- **Phones.** On iPhone, Safari can throw the chat to the top while you scroll back through it; the chat now puts you
+  back where you were instead of leaving you stuck at the top.
+- **Updates in the browser.** A web window that opens with a newer build already downloaded switches to it right away.
+
+### Brought in from upstream OpenCode
+
+295 upstream commits, through `3e3c22bd3a` (2026-12-10). Highlights:
+
+- **App**: select several sessions in the sidebar and act on them together, a links setting for where links open
+  (Shift-click opens the other way), an experimental model menu with speeds and offers, an experimental Settings ›
+  Roles page for subagent and title models, MCP Apps in the side panel, Home search across every session, closing a
+  project closes its tabs, and the composer's model follows changes made elsewhere.
+- **Providers**: LiteLLM (with company sign-in and model discovery), Portkey and Kong AI Gateway, DeepInfra images,
+  Copilot Auto tiers, and fixes for Bedrock regions and Copilot.
+- **Core**: pasted attachments are stored and the agent gets a path to them, MCP server skills load by default, remote
+  MCP servers are pooled, automations can pick the subagent's model and a stuck one only blocks itself, sessions
+  recover from too-many-media and payload-too-large errors, and the User-Agent goes with every AI request.
+- **Code Mode**: a REPL with its own globals per session, faster and sturdier runs, and MCP Apps from tools it calls.
+- Many fixes across the timeline, the TUI, media and providers.
+
+### Kept as JaCode has it
+
+Where upstream changed code JaCode had changed, JaCode's version stays: the Auto section and the plan filter in
+Settings › Models (upstream's title-model control sits beside them), Smart Auto in sent messages, the remote access
+status in the server (under upstream's new policy that can turn remote access off), inline generated images (now with
+the provider's warnings), message times, and JaCode's own plugins beside upstream's MCP App plugin.
+
+### Left out
+
+- Upstream's "Check for updates automatically" and "Install updates on quit" switches: JaCode updates from its own
+  releases and always checks.
+
 ## 2026.12.07
 
 The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
