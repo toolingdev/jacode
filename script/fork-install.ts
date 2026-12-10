@@ -75,6 +75,21 @@ if (!(await stopped(40))) {
   if (!(await stopped(10))) throw new Error(`${bundle} is still running; quit it and run this again`)
 }
 
+// Background servers the app started outlive it. One left from an older build keeps the service port, and the new
+// app then fails to start its own ("Managed service port ... is already in use"), so stop every one of them.
+const servers = "OpenCodeFork/desktop/cli/.*/opencode-cli serve --service"
+
+const serversStopped = async (tries: number): Promise<boolean> => {
+  if ((await $`pgrep -f ${servers}`.nothrow().quiet()).exitCode !== 0) return true
+  if (tries === 0) return false
+  await Bun.sleep(500)
+  return serversStopped(tries - 1)
+}
+
+await $`pkill -f ${servers}`.nothrow().quiet()
+if (!(await serversStopped(20))) await $`pkill -9 -f ${servers}`.nothrow().quiet()
+if (!(await serversStopped(10))) throw new Error("An old JaCode server is still running; stop it and run this again")
+
 if (await exists(installed))
   await rename(
     installed,
