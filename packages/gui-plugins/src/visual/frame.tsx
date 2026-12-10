@@ -120,9 +120,13 @@ export function VisualFrame(props: {
   )
 
   const page = createMemo(() => {
-    const loaded = library()
+    // Read only once settled: a pending resource read suspends the nearest Suspense, which is the session route's, and
+    // that takes the whole timeline out of the page and puts it back, scrolling it to the top. A card coming into view
+    // while the reader scrolls did that.
+    const loaded = library.state === "ready" ? library() : undefined
+    const host = hosted.state === "ready" ? hosted() : undefined
 
-    if (loaded === undefined || hosted() === undefined) return undefined
+    if (loaded === undefined || host === undefined) return undefined
 
     return visualDocument({
       fragment: loaded ? withChart(props.fragment, loaded) : props.fragment,
