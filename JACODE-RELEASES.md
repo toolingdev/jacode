@@ -3,6 +3,55 @@
 Each release lists what JaCode added and what it brought in from upstream OpenCode. Builds are on the
 [Releases page](https://github.com/toolingdev/jacode/releases).
 
+## 2026.12.14
+
+The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
+Open, or run `xattr -dr com.apple.quarantine /Applications/JaCode.app` in Terminal. An installed JaCode offers this
+build as an update.
+
+### Downloads
+
+- `JaCode-2026.12.14-mac-arm64.zip`: the desktop app for Apple silicon Macs. Unzip and move JaCode to Applications.
+- `opencode-linux-x64` and `opencode-linux-arm64`: the worker software for Linux computers, the same version as the
+  app (`0.0.0-dev-202612141447`). The app installs and updates them on your workers itself.
+- `jacode-release-0.0.0-dev-202612141447.json`: the manifest the app and workers use to find and check this release.
+
+### What JaCode adds
+
+- **Several images at once.** When an image request returns more than one picture, all of them are saved and the reply
+  is asked to show each one inline.
+- **Cards.** Scrolling to a visual card no longer throws the chat to the top.
+
+### Brought in from upstream OpenCode
+
+342 upstream commits, through `e63e5a4b3f` (2026-12-13). Highlights:
+
+- **App**: group chats by date in the New navigation, Claude Agent listed under Anthropic when connecting, the sidebar
+  spinner only on the helper that is busy, and the customized sidebar keeps its place when a tab closes.
+- **Providers**: LiteLLM with company sign-in and Kong AI Gateway ship for everyone, speech and transcription models
+  can be used through the server, voice works with custom realtime providers, and a long list of fixes for Bedrock,
+  Gemini, Cohere, Mistral, Venice and OpenAI.
+- **Helpers**: a helper can start helpers of its own, two levels deep.
+- **Automations**: change one in place, set its timeout or leave it without one, and hear about it in the chat when one
+  pauses itself.
+- **Code Mode**: clearer errors that show the expected input and the calls that already ran, and shell commands that
+  stop at their timeout.
+- **Core**: an MCP server that restarts is reconnected, paid image and transcription jobs are never started twice by a
+  retry, and notices interrupted by a shutdown arrive at the next start.
+- Many fixes across the TUI, the background service and saved Code Mode state.
+
+### Kept as JaCode has it
+
+Where upstream changed code JaCode had changed, JaCode's version stays: the actions on configured providers in
+Settings › Providers, generated images shown inline in the reply, and the guidance that tells a chat to split work
+across helpers and workers.
+
+### Left out
+
+- **Upstream's new desktop app.** On 2026-12-13 upstream removed the app JaCode is built on and replaced it with a
+  different one, called Rune. JaCode keeps its own app, so that change and the upstream commits after it are not in
+  this release.
+
 ## 2026.12.10
 
 The Mac app is still not signed, so macOS warns the first time it opens: right-click JaCode in Applications and choose
