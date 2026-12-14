@@ -206,7 +206,7 @@ export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
       "Experimental: how Auto picks a model for each prompt, and whether large tasks are planned first. When the decision model cannot be reached or paid for, Auto picks without it and the chat says so.",
   }),
   subagent_depth: NonNegativeInt.pipe(optional).annotate({
-    description: "Maximum subagent nesting depth. Defaults to 1.",
+    description: "Maximum subagent nesting depth. Defaults to 2.",
   }),
   location_idle_timeout: Schema.Union([Schema.DurationFromString, Schema.Literal(false)])
     .pipe(optional)

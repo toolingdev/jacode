@@ -13,16 +13,20 @@ import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { Flag } from "../../flag.js"
+import { waitOffered } from "../wait-guidance.js"
 
 export const name = "subagent"
 
-const backgroundResult = (sessionID: SessionSchema.ID) => ({
+export const backgroundResult = (sessionID: SessionSchema.ID, wait: boolean) => ({
   sessionID,
   status: "running" as const,
   output: [
     `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
-    "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+    wait
+      ? "Keep working on other tasks, or call `wait` when you have nothing else to do."
+      : "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
   ].join("\n"),
 })
@@ -48,16 +52,19 @@ export const Output = Schema.Struct({
   status: Schema.Literal("running"),
   output: Schema.String,
 })
-export const description = [
-  "Spawns an agent in a child session to work on the specified task.",
-  'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
-  "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
-  "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
-  "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
-  "Split work that has independent parts: when a request has several parts that do not depend on each other (separate files or modules, separate questions to research, separate checks), start one subagent per part in the same response so they run in parallel, then combine their results. Keep steps that depend on each other, and small tasks a few tool calls finish, to yourself.",
-  "In an Auto chat each subagent gets a model that fits its own task, so a quick search runs on a fast model and hard work on a strong one.",
-  "For long or heavy work that should not load this computer, worker_task hands a task to a worker instead, when one is connected.",
-].join("\n")
+export const description = (wait: boolean) =>
+  [
+    "Spawns an agent in a child session to work on the specified task.",
+    'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
+    wait
+      ? "Keep working on non-overlapping tasks, or call `wait` when you have nothing else to do. Do not sleep, poll, or proactively check on the child's progress."
+      : "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
+    "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
+    "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
+    "Split work that has independent parts: when a request has several parts that do not depend on each other (separate files or modules, separate questions to research, separate checks), start one subagent per part in the same response so they run in parallel, then combine their results. Keep steps that depend on each other, and small tasks a few tool calls finish, to yourself.",
+    "In an Auto chat each subagent gets a model that fits its own task, so a quick search runs on a fast model and hard work on a strong one.",
+    "For long or heavy work that should not load this computer, worker_task hands a task to a worker instead, when one is connected.",
+  ].join("\n")
 
 export const Plugin = {
   id: "opencode.tool.subagent",
@@ -66,6 +73,7 @@ export const Plugin = {
     const jobs = yield* Job.Service
     const agents = yield* Agent.Service
     const config = yield* Config.Service
+    const flags = yield* Flag.Service
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
@@ -77,7 +85,7 @@ export const Plugin = {
         editor.add({
           name,
           options: { codemode: false },
-          description,
+          description: description(waitOffered(flags)),
           input: Input,
           output: Output,
           execute: (input, context) =>
@@ -142,7 +150,12 @@ export const Plugin = {
                 )
               }
 
-              const model = override ?? agent.model ?? parent.model
+              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
+              const inherited =
+                parent.model?.providerID === "openai" && parent.model.variant === "persistent"
+                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
+                  : parent.model
+              const model = override ?? agent.model ?? inherited
               const child =
                 existing ??
                 (yield* sessions
@@ -154,7 +167,14 @@ export const Plugin = {
                   })
                   .pipe(
                     Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
+                      (error) =>
+                        new ToolFailure({
+                          message:
+                            error._tag === "Session.FolderNotFoundError"
+                              ? error.message
+                              : `Parent session not found: ${context.sessionID}`,
+                          error,
+                        }),
                     ),
                   ))
 
@@ -200,7 +220,7 @@ export const Plugin = {
                 description: input.description,
               }
               yield* subagents.start(recovery)
-              return backgroundResult(child.id)
+              return backgroundResult(child.id, waitOffered(flags))
             }).pipe(
               Effect.map((output) => ({
                 output,
